@@ -29,6 +29,8 @@ Open [http://localhost:3000](http://localhost:3000) to sign up, sign in, edit yo
 
 Run this in another terminal while the app is running. The Inspector CLI uses the Modern Streamable HTTP protocol and lists the registered tools; this milestone returns an empty list until the eight commerce tools are connected in step 3.
 
+The production deployment is [twiggy-genie-mu.vercel.app](https://twiggy-genie-mu.vercel.app). To test production, replace `http://localhost:3000` in both commands below with `https://twiggy-genie-mu.vercel.app`. Mint the eval token from the same base URL you use for `/mcp`.
+
 ```sh
 TOKEN="$(curl --fail --silent --show-error http://localhost:3000/api/eval/token \
   -H 'Content-Type: application/json' \
@@ -62,3 +64,4 @@ Run the secret check before every push. It scans staged and committed Git blobs 
 - **Verification.** Codex verified original catalog IDs, all 3,000 seeded dishes, eight detection records, the Neon-backed account flow, and an authenticated `tools/list` call from MCP Inspector. Codex selected Gemini 3.5 Flash-Lite in the local environment after 3.8 Flash returned 503 and verified the fallback with a live generation request.
 
 - **Gemini priority update.** The user asked to prefer full Flash. Codex added the ordered fallback chain, 429/503 backoff, and tests for retry order and the last-resort Lite model.
+- **Production transport deployment.** Codex linked the GitHub repository to the Vercel Hobby project, set Production variables in Vercel, deployed the pinned transport commit, and verified Inspector authentication using an eval token minted on the public domain.
