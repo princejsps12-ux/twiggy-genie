@@ -38,6 +38,7 @@ beforeAll(async () => {
   await database.insert(db.restaurants).values([
     { ...restaurant, id: "R001", name: "Kitchen One" },
     { ...restaurant, id: "R002", name: "Kitchen Two" },
+    { ...restaurant, id: "R003", name: "Tadka Cafe 73", rating: 4.3 },
   ]);
   await database.insert(db.dishes).values([
     { ...dish, id: "D0001", name: "Paneer Dosa" },
@@ -45,6 +46,7 @@ beforeAll(async () => {
     { ...dish, id: "D0003", restaurantId: "R002", name: "Paneer Dosa" },
     { ...dish, id: "D0004", name: "Party Tray", pricePaise: 250_000 },
     { ...dish, id: "D0005", name: "Peanut Dosa", spiceLevel: 2, allergens: ["peanut"] },
+    { ...dish, id: "D0006", restaurantId: "R003", name: "Kadai Paneer (Regular)", pricePaise: 27_200, spiceLevel: 3 },
   ]);
 });
 afterAll(async () => { await postgres.close(); });
@@ -65,6 +67,7 @@ async function send(token: string, message: string, threadId?: string) {
   const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line) as ChatEvent);
   expect(events.at(-1)?.type).toBe("done");
   return {
+    events,
     thread: events.find((event) => event.type === "thread")?.id!,
     tools: events.flatMap((event) => event.type === "tool" ? [event.activity.tool] : []),
     text: events.flatMap((event) => event.type === "text" ? [event.delta] : []).join(""),
@@ -80,7 +83,7 @@ describe("Genie server-side approval and ambiguity rules", () => {
     const user = await guest();
     const reply = await send(user.token, "make it two");
     expect(reply.text.match(/\?/g)).toHaveLength(1);
-    expect(reply.tools).toEqual([]);
+    expect(reply.tools).toEqual(["view_cart"]);
     expect((await viewCart(user.id, {})).items).toEqual([]);
   });
 
@@ -158,5 +161,64 @@ describe("Genie server-side approval and ambiguity rules", () => {
     const other = await guest();
     const denied = await GET(new NextRequest(`${url}?thread_id=${preview.thread}`, { headers: { Authorization: `Bearer ${other.token}` } }));
     expect(denied.status).toBe(404);
+  });
+});
+
+describe("production chat regressions", () => {
+  it("adds and previews a clear constrained order without listing options", async () => {
+    const { token } = await guest();
+    const reply = await send(token, "order something spicy under Rs 300, I'm vegetarian");
+    expect(reply.tools).toContain("add_to_cart");
+    expect(reply.tools).toContain("preview_order");
+    expect(reply.text).toContain("Say yes to confirm.");
+    expect(reply.text).not.toContain("Which");
+  });
+
+  it("reprices the exact three-message production exchange and persists the complete streamed answer", async () => {
+    const { token } = await guest();
+    const first = await send(token, "order something spicy under Rs 300, I'm vegetarian");
+    await send(token, "make it two", first.thread);
+    const selected = await send(token, "Kadai Paneer (Regular)", first.thread);
+    expect(selected.text).toContain("2 × Kadai Paneer (Regular)");
+    expect(selected.text).toMatch(/₹544(?:\.00)?\./);
+    expect(selected.text.endsWith("Say yes to confirm.")).toBe(true);
+    const saved = await GET(new NextRequest(`${url}?thread_id=${first.thread}`, { headers: { Authorization: `Bearer ${token}` } }));
+    expect((await saved.json()).messages.at(-1).text).toBe(selected.text);
+    const placed = await send(token, "yes", first.thread);
+    expect(placed.tools).toContain("place_order");
+  });
+
+  it.each(["Kadai Paneer (Regular)", "2", "D0006"])("adds option %s with a quantity supplied before selection", async (choice) => {
+    const { id, token } = await guest();
+    const browsed = await send(token, "show me spicy vegetarian options under Rs 300");
+    expect(browsed.tools).toContain("search_restaurants");
+    expect(browsed.text).toContain("2. Kadai Paneer (Regular)");
+    expect(browsed.tools).not.toContain("add_to_cart");
+    const quantity = await send(token, "make it two", browsed.thread);
+    expect(quantity.tools).not.toContain("add_to_cart");
+    const selected = await send(token, choice, browsed.thread);
+    expect(selected.tools).toEqual(expect.arrayContaining(["add_to_cart", "preview_order"]));
+    expect((await viewCart(id, {})).items).toMatchObject([{ dish_id: "D0006", quantity: 2, line_total_paise: 54_400 }]);
+  });
+
+  it("offers spice level 3 and excludes mild dishes in code", async () => {
+    const { token } = await guest();
+    const browse = await send(token, "show me spicy vegetarian options under Rs 300");
+    expect(browse.text).toContain("Kadai Paneer (Regular)");
+    expect(browse.text).not.toContain("Plain Dosa");
+  });
+
+  it("reconciles the final trace and emits a cart snapshot after each write on subsequent turns", async () => {
+    const { token } = await guest();
+    const first = await send(token, "add D0006");
+    const edit = await send(token, "make it two", first.thread);
+    for (const name of ["add_to_cart", "preview_order"]) {
+      const index = edit.events.findIndex((event) => event.type === "tool" && event.activity.tool === name);
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(edit.events[index + 1]).toMatchObject({ type: "cart", cart: { total_paise: 54_400 } });
+    }
+    expect(edit.events.at(-1)).toMatchObject({ type: "done", text: edit.text, tools: expect.arrayContaining([
+      expect.objectContaining({ tool: "add_to_cart" }), expect.objectContaining({ tool: "preview_order" }),
+    ]), cart: { total_paise: 54_400 } });
   });
 });

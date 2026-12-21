@@ -71,7 +71,7 @@ export const searchOutput = z.object({
   restaurants: z.array(restaurant.extend(eta.shape).extend({
     matching_dish_count: z.number().int().positive(),
     min_price_paise: paise,
-    matching_dishes: z.array(dish.pick({ dish_id: true, name: true, price_paise: true, spice_level: true })),
+    matching_dishes: z.array(dish.pick({ dish_id: true, name: true, price_paise: true, spice_level: true, rating: true })),
   })),
 });
 export const menuOutput = z.object({ restaurant, dishes: z.array(dish) });

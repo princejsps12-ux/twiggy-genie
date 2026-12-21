@@ -6,6 +6,7 @@ import { json } from "@/server/http";
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
+  if (process.env.NODE_ENV === "production") return json({ error: "Not found." }, 404);
   const secret = process.env.MODEL_DIAGNOSTICS_TOKEN;
   const supplied = readBearer(request.headers.get("authorization"));
   if (process.env.MODEL_DIAGNOSTICS_ENABLED !== "1" || !secret || !supplied || !timingSafeEqual(Buffer.from(digestToken(secret)), Buffer.from(digestToken(supplied)))) {

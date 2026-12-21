@@ -5,7 +5,7 @@ export type ChatEvent =
   | { type: "text"; delta: string }
   | { type: "tool"; activity: ToolActivity }
   | { type: "cart"; cart: ChatCart }
-  | { type: "done"; model?: string };
+  | { type: "done"; model?: string; text: string; tools: ToolActivity[]; cart: ChatCart };
 
 export interface ChatMessage {
   id: string;

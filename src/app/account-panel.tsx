@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { rupeesFromPaise } from "@/lib/money";
 import { useEffect, useState, type FormEvent } from "react";
 import { allergenNames, cityAreas, cityNames } from "@/server/catalog";
 import { diets } from "@/server/validation";
@@ -33,7 +34,7 @@ function ProfileFields({ profile }: { profile: Profile | null }) {
         <option value="centre">City centre (approximate ETA)</option>
         {cityAreas[city].map(([name]) => <option key={name}>{name}</option>)}
       </select></label>
-      <label>Default budget (₹)<input name="budget" type="number" min="1" max="1000000" required defaultValue={profile?.defaultBudgetPaise == null ? 500 : profile.defaultBudgetPaise / 100} /></label>
+      <label>Default budget (₹)<input name="budget" type="number" min="1" max="1000000" required defaultValue={profile?.defaultBudgetPaise == null ? 500 : rupeesFromPaise(profile.defaultBudgetPaise)} /></label>
     </>
   );
 }

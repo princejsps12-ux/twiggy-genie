@@ -1,13 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { formatPaise } from "@/lib/money";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ChatEvent, ChatMessage } from "@/server/chat/events";
 import type { ChatCart } from "@/server/chat/policy";
-
-function amount(paise: number) {
-  return (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
-}
 
 export default function ChatPanel() {
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -18,6 +15,11 @@ export default function ChatPanel() {
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState("");
+  const transcript = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [messages]);
 
   useEffect(() => {
     let active = true;
@@ -63,7 +65,8 @@ export default function ChatPanel() {
       if (part.type === "tool") editReply((row) => ({ ...row, tools: [...(row.tools ?? []), part.activity] }));
       if (part.type === "done") {
         completed = true;
-        editReply((row) => ({ ...row, model: part.model }));
+        setCart(part.cart);
+        editReply((row) => ({ ...row, text: part.text, tools: part.tools, model: part.model }));
       }
     }
 
@@ -91,6 +94,7 @@ export default function ChatPanel() {
           boundary = pending.indexOf("\n");
         }
       }
+      if (pending.trim()) receive(JSON.parse(pending));
       if (!completed) throw new Error("The response ended before it was saved. Reload to check the conversation.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send your message.");
@@ -109,11 +113,11 @@ export default function ChatPanel() {
         <button className="quiet" disabled={busy} onClick={() => { setThreadId(null); setMessages([]); setError(""); }}>New chat</button>
       </div>
       {messages.length === 0 && <p>Ask for a dish or tell Genie what you feel like eating.</p>}
-      <div className="chat-messages" aria-live="polite">
+      <div className="chat-messages" aria-live="polite" ref={transcript}>
         {messages.map((message) => <article className={message.role === "user" ? "chat-user" : "chat-genie"} key={message.id}>
           <strong>{message.role === "user" ? "You" : "Genie"}</strong>
           {message.tools?.length ? <ul className="chat-tools">{message.tools.map((entry, index) =>
-            <li key={index}><code>{entry.tool}</code> {entry.detail}</li>)}</ul> : null}
+            <li key={index}><code>{entry.tool}</code> {entry.detail}</li>)}</ul> : message.role === "assistant" && message.text ? <small>No tools called</small> : null}
           <p>{message.text || (busy ? "Working on your request…" : "")}</p>
         </article>)}
       </div>
@@ -126,9 +130,9 @@ export default function ChatPanel() {
     <aside className="panel" aria-label="Live cart">
       <h2>Cart</h2>
       {!cart?.items.length ? <p>Your cart is empty.</p> : <ul className="cart-lines">
-        {cart.items.map((item) => <li key={item.dish_id}><span>{item.quantity} × {item.name}</span><strong>{amount(item.line_total_paise)}</strong></li>)}
+        {cart.items.map((item) => <li key={item.dish_id}><span>{item.quantity} × {item.name}</span><strong>{formatPaise(item.line_total_paise)}</strong></li>)}
       </ul>}
-      <p className="cart-total"><strong>Total</strong><strong>{amount(cart?.total_paise ?? 0)}</strong></p>
+      <p className="cart-total"><strong>Total</strong><strong>{formatPaise(cart?.total_paise ?? 0)}</strong></p>
     </aside>
   </div>;
 }

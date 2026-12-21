@@ -1,7 +1,9 @@
 import type { z } from "zod";
 import type { PendingCheckout } from "@/db/schema";
 import type { cartOutput } from "@/server/commerce/contracts";
-import { CommerceError } from "@/server/commerce/rules";
+import { CommerceError, reconfirmAtPaise } from "@/server/commerce/rules";
+import { formatPaise } from "@/lib/money";
+import { describeChoices, normalized, searchableChoices, searchPreferences, type DishChoice, type DishSelection } from "./options";
 import * as commerce from "@/server/commerce/service";
 
 export type ChatCart = z.infer<typeof cartOutput>;
@@ -10,6 +12,8 @@ export type ChatTurn = {
   userId: string;
   message: string;
   pending: PendingCheckout | null;
+  selection: DishSelection | null;
+  setSelection: (value: DishSelection | null) => void;
   setPending: (value: PendingCheckout | null) => Promise<void>;
   text: (value: string) => void;
   activity: (value: ToolActivity) => void;
@@ -22,16 +26,8 @@ const affirmative = /^(?:yes|haan|han|हाँ|confirm|place it)[.!！]?$/iu;
 const declined = /^(?:no|nahi|nahin|नहीं|wait|hold on|not now|don't|do not|cancel)[.!！]?$/iu;
 const quantityEdit = /^make\s+(?:it|that)\s+(\d{1,3}|zero|one|two|three|four|five|six|seven|eight|nine|ten)[.!]?$/i;
 
-function normalized(text: string) {
-  return " " + text.toLowerCase().replace(/\bbiryanis\b/g, "biryani").replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
-}
-
 function mentions(message: string, target: string) {
   return normalized(message).includes(normalized(target));
-}
-
-function money(paise: number) {
-  return `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 }
 
 function quantityFrom(message: string, dishName: string) {
@@ -50,9 +46,10 @@ async function openPreview(turn: ChatTurn, cart: ChatCart, maxTotal?: number) {
     id: preview.confirmation_id, expiresAt: preview.expires_at, highTotal: preview.requires_reconfirmation,
     secondYes: false, totalPaise: preview.total_paise,
   });
-  turn.activity({ tool: "preview_order", detail: `${money(preview.total_paise)} · estimated ${preview.eta_minutes} min` });
+  turn.activity({ tool: "preview_order", detail: `${formatPaise(preview.total_paise)} · estimated ${preview.eta_minutes} min` });
+  turn.cart(await commerce.viewCart(turn.userId, {}));
   const lines = preview.items.map((item) => `${item.quantity} × ${item.name}`).join(", ");
-  turn.text(`Cart preview: ${lines}. Total ${money(preview.total_paise)}. Estimated delivery ${preview.eta_minutes} min${preview.approximate_location ? " (approximate)" : ""}. Say yes to confirm.`);
+  turn.text(`Cart preview: ${lines}. Total ${formatPaise(preview.total_paise)}. Estimated delivery ${preview.eta_minutes} min${preview.approximate_location ? " (approximate)" : ""}. Say yes to confirm.`);
 }
 
 async function handleConfirmation(turn: ChatTurn, message: string) {
@@ -74,34 +71,55 @@ async function handleConfirmation(turn: ChatTurn, message: string) {
 
   if (pending.highTotal && !pending.secondYes) {
     await turn.setPending({ ...pending, secondYes: true });
-    turn.text(`This total is ${money(pending.totalPaise)}, above ₹2,000. Please say yes again to reconfirm this order.`);
+    turn.text(`This total is ${formatPaise(pending.totalPaise)}, above ${formatPaise(reconfirmAtPaise)}. Please say yes again to reconfirm this order.`);
     return true;
   }
 
   await turn.setPending(null);
   const order = await commerce.placeOrder(turn.userId, { confirmation_id: pending.id, reconfirm_high_total: pending.highTotal && pending.secondYes });
-  turn.activity({ tool: "place_order", detail: `${order.status} · ${money(order.total_paise)}` });
+  turn.setSelection(null);
+  turn.activity({ tool: "place_order", detail: `${order.status} · ${formatPaise(order.total_paise)}` });
   turn.cart(await commerce.viewCart(turn.userId, {}));
-  turn.text(`Order placed for ${money(order.total_paise)}. Order ID: ${order.order_id}.`);
+  turn.text(`Order placed for ${formatPaise(order.total_paise)}. Order ID: ${order.order_id}.`);
   return true;
 }
 
 async function editQuantity(turn: ChatTurn, quantity: number) {
-  const cart = await commerce.viewCart(turn.userId, {});
-  if (cart.items.length !== 1) {
-    turn.text(cart.items.length ? "Which cart item should I change?" : "Your cart is empty. Which dish should I add?");
-    return;
-  }
   if (quantity > 100) {
     turn.text("Please choose a quantity from 0 to 100.");
     return;
   }
+  const cart = await commerce.viewCart(turn.userId, {});
+  turn.activity({ tool: "view_cart", detail: `${cart.items.length} cart lines` });
+  if (turn.selection?.source === "browse" && !turn.selection.cart) {
+    if (!quantity) {
+      turn.setSelection(null);
+      turn.text("I cleared the pending selection.");
+    } else {
+      turn.setSelection({ ...turn.selection, quantity });
+      turn.text("Which numbered option should I add at that quantity?");
+    }
+    return;
+  }
+  if (cart.items.length !== 1) {
+    turn.text(cart.items.length ? "Which cart item should I change?" : "Your cart is empty. Which dish should I add?");
+    return;
+  }
   const item = cart.items[0];
-  const updated = await commerce.addToCart(turn.userId, { dish_id: item.dish_id, quantity });
+  if (quantity && turn.selection?.maxTotal !== undefined && item.unit_price_paise * quantity > Math.round(turn.selection.maxTotal * 100)) {
+    turn.text(`That quantity exceeds your ${formatPaise(Math.round(turn.selection.maxTotal * 100))} total limit. What quantity should I use?`);
+    return;
+  }
+  const managed = turn.selection && turn.selection.cart?.id === cart.cart_id && turn.selection.cart?.version === cart.version
+    ? turn.selection : null;
+  const updated = await commerce.addToCart(turn.userId, { dish_id: item.dish_id, quantity }, managed?.cart);
   turn.activity({ tool: "add_to_cart", detail: `${item.name} · quantity ${quantity}` });
   turn.cart(updated);
+  if (managed && quantity && updated.cart_id && updated.version) {
+    turn.setSelection({ ...managed, quantity, cart: { id: updated.cart_id, version: updated.version, dishId: item.dish_id } });
+  } else turn.setSelection(null);
   if (!quantity) turn.text(`Removed ${item.name} from your cart.`);
-  else await openPreview(turn, updated);
+  else await openPreview(turn, updated, managed?.maxTotal);
 }
 
 async function swap(turn: ChatTurn, target: string) {
@@ -122,9 +140,81 @@ async function swap(turn: ChatTurn, target: string) {
   }
   const replacement = candidates[0];
   const updated = await commerce.swapCartItem(turn.userId, item.dish_id, replacement.dish_id);
+  turn.setSelection(null);
   turn.activity({ tool: "add_to_cart", detail: `Removed ${item.name} and added ${replacement.name} (spice ${replacement.spice_level}/5)` });
   turn.cart(updated);
   await openPreview(turn, updated);
+}
+
+async function addChoice(turn: ChatTurn, choice: DishChoice, selection: DishSelection, quoteCap = selection.maxTotal) {
+  const cart = await commerce.viewCart(turn.userId, {});
+  const replacing = selection.cart;
+  const previous = cart.items.find((item) => item.dish_id === choice.id);
+  const total = (replacing ? 0 : cart.total_paise - (previous?.line_total_paise ?? 0)) + choice.pricePaise * selection.quantity;
+  if (quoteCap !== undefined && total > Math.round(quoteCap * 100)) {
+    turn.text(`That selection would exceed your ${formatPaise(Math.round(quoteCap * 100))} total limit. Which dish should I try instead?`);
+    return;
+  }
+  const updated = await commerce.addToCart(turn.userId, { dish_id: choice.id, quantity: selection.quantity }, replacing);
+  turn.activity({ tool: "add_to_cart", detail: `${choice.name} at ${choice.restaurant} · quantity ${selection.quantity}` });
+  turn.cart(updated);
+  turn.setSelection({
+    ...selection,
+    cart: (replacing || cart.items.length === 0) && updated.cart_id && updated.version && updated.items.length === 1
+      ? { id: updated.cart_id, version: updated.version, dishId: choice.id } : undefined,
+  });
+  await openPreview(turn, updated, quoteCap);
+}
+
+async function chooseOfferedDish(turn: ChatTurn, message: string) {
+  const selection = turn.selection;
+  if (!selection) return false;
+  const numeric = message.match(/^(?:option\s+|#)?(\d{1,2})(?:\s+please)?[.!]?$/i)?.[1];
+  const pick = normalized(message.replace(/^\s*(?:i(?:'ll| will) take|pick|choose)\s+/i, "").replace(/\s+please[.!]?$/i, ""));
+  const direct = selection.choices.filter((choice) => pick === normalized(choice.name) || pick === normalized(choice.id));
+  let choice: DishChoice | undefined = numeric && selection.source === "browse" ? selection.choices[Number(numeric) - 1] : direct[0];
+  if (!choice && selection.source === "order" && selection.filters && /^[\p{L}\p{N} ()-]{3,80}$/u.test(message)) {
+    const search = await commerce.searchRestaurants(turn.userId, { ...selection.filters, query: message });
+    turn.activity({ tool: "search_restaurants", detail: "Look up the named dish within the previous preferences" });
+    choice = searchableChoices(search).find((item) => pick === normalized(item.name) || pick === normalized(item.id));
+  }
+  if (!choice) {
+    if (numeric && selection.source === "browse") {
+      turn.text("Which option number from the list should I add?");
+      return true;
+    }
+    return false;
+  }
+  await addChoice(turn, choice, selection);
+  return true;
+}
+
+async function handleDiscovery(turn: ChatTurn, message: string) {
+  const browse = /^(?:please )?(?:show|browse|list|find)\b|^what (?:are|options)\b/i.test(message)
+    && /\b(?:options|dishes|spicy|vegetarian|veg|jain|restaurants|food)\b/i.test(message);
+  const order = /^(?:please )?(?:order|add|get me)\b/i.test(message) && /\b(?:something|anything)\b/i.test(message);
+  if (!browse && !order) return false;
+  const { filters, maxPrice, totalSpecified } = searchPreferences(message);
+  if (order && !Object.values(filters).some((value) => value !== undefined)) return false;
+  const search = await commerce.searchRestaurants(turn.userId, filters);
+  const choices = searchableChoices(search).slice(0, 5);
+  turn.activity({ tool: "search_restaurants", detail: `${choices.length} eligible choices` });
+  if (!choices.length) {
+    turn.setSelection(null);
+    turn.text("I couldn’t find a matching dish at an open restaurant. Which search preference would you like to change?");
+    return true;
+  }
+  const selection: DishSelection = { source: "browse", choices, quantity: 1, maxTotal: totalSpecified ? maxPrice : undefined };
+  if (browse) {
+    turn.setSelection(selection);
+    turn.text(`Here are matching dishes:
+${describeChoices(choices)}
+Which option would you like me to add?`);
+  } else {
+    // Keep preferences for a named replacement, but only offer an index after a browse.
+    await addChoice(turn, choices[0], { ...selection, source: "order", choices: [], filters }, maxPrice);
+  }
+  return true;
 }
 
 async function addRequestedDish(turn: ChatTurn, message: string) {
@@ -157,7 +247,7 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
   const current = await commerce.viewCart(turn.userId, {});
   const prior = current.items.find((item) => item.dish_id === match.dish.id)?.line_total_paise ?? 0;
   if (maxTotal !== undefined && current.total_paise - prior + match.dish.pricePaise * quantity > maxTotal * 100) {
-    turn.text(`That selection would exceed your ${money(maxTotal * 100)} limit. Which dish should I look for instead?`);
+    turn.text(`That selection would exceed your ${formatPaise(maxTotal * 100)} limit. Which dish should I look for instead?`);
     return true;
   }
   const cart = await commerce.addToCart(turn.userId, { dish_id: match.dish.id, quantity });
@@ -181,6 +271,7 @@ export async function runChatTurn(turn: ChatTurn) {
     if (orderId && /^cancel\b/i.test(message)) {
       const order = await commerce.cancelOrder(turn.userId, { order_id: orderId });
       turn.activity({ tool: "cancel_order", detail: order.status });
+      turn.cart(await commerce.viewCart(turn.userId, {}));
       turn.text(`Order ${order.order_id} is ${order.status.toLowerCase()}.`);
       return;
     }
@@ -196,6 +287,8 @@ export async function runChatTurn(turn: ChatTurn) {
     if (/^(?:something nice|surprise me|anything|food)[.!?]?$/i.test(message)) {
       return turn.text("What cuisine would you like?");
     }
+    if (await handleDiscovery(turn, message)) return;
+    if (await chooseOfferedDish(turn, message)) return;
     if (/\b(?:order|add|get me|please|for (?:one|two|three|\d+))\b/i.test(message) && await addRequestedDish(turn, message)) return;
     if (/^order from\b/i.test(message)) return turn.text("Which specific restaurant and dish should I look for?");
     await turn.readOnlyAnswer();

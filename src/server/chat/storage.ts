@@ -3,9 +3,10 @@ import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
 import { getDatabase } from "@/db/client";
 import { chatMessages, chatThreads, type PendingCheckout } from "@/db/schema";
 import { CommerceError } from "@/server/commerce/rules";
+import type { DishSelection } from "./options";
 import type { ToolActivity } from "./policy";
 
-type StoredParts = { text: string; tools?: ToolActivity[]; model?: string };
+type StoredParts = { text: string; tools?: ToolActivity[]; model?: string; selection?: DishSelection | null };
 
 function unpack(value: unknown): StoredParts {
   const parts = value as Partial<StoredParts> | null;
@@ -25,7 +26,10 @@ export async function chatHistory(userId: string, threadId?: string) {
     .orderBy(desc(chatMessages.sequence)).limit(100);
   return {
     threadId: thread.id,
-    messages: messages.reverse().map((message) => ({ id: message.id, role: message.role, ...unpack(message.parts) })),
+    messages: messages.reverse().map((message) => {
+      const { selection: _selection, ...content } = unpack(message.parts);
+      return { id: message.id, role: message.role, ...content };
+    }),
   };
 }
 
@@ -55,6 +59,7 @@ export async function beginTurn(userId: string, message: string, threadId?: stri
     await tx.insert(chatMessages).values({ threadId: thread.id, role: "user", sequence, parts: { text: message } });
     return {
       threadId: thread.id, userId, sequence, leaseId, pending: thread.pendingCheckout,
+      selection: unpack(previous.find((item) => item.role === "assistant")?.parts).selection ?? null,
       history: previous.reverse().map((item) => ({ role: item.role, text: unpack(item.parts).text })),
     };
   });

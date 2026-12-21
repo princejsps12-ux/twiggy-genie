@@ -88,7 +88,8 @@ export async function searchRestaurants(userId: string, input: z.infer<typeof co
   for (const { restaurant, dish } of rows) {
     if (dishRestriction(dish, context.profile) || (input.veg && dish.vegType !== "veg") || dish.pricePaise > priceCap) continue;
     if (input.min_spice_level !== undefined && dish.spiceLevel < input.min_spice_level) continue;
-    if (query && !restaurant.name.toLowerCase().includes(query) && !dish.name.toLowerCase().includes(query)) continue;
+    if (query && !restaurant.name.toLowerCase().includes(query) && !dish.name.toLowerCase().includes(query)
+      && dish.id.toLowerCase() !== query && restaurant.id.toLowerCase() !== query) continue;
     const match = matches.get(restaurant.id);
     if (match) match.dishes.push(dish);
     else matches.set(restaurant.id, { restaurant, dishes: [dish] });
@@ -100,7 +101,7 @@ export async function searchRestaurants(userId: string, input: z.infer<typeof co
     matching_dish_count: available.length,
     min_price_paise: Math.min(...available.map((dish) => dish.pricePaise)),
     matching_dishes: available.sort((a, b) => b.rating - a.rating || a.pricePaise - b.pricePaise || a.id.localeCompare(b.id))
-      .slice(0, 3).map((dish) => ({ dish_id: dish.id, name: dish.name, price_paise: dish.pricePaise, spice_level: dish.spiceLevel })),
+      .slice(0, 3).map((dish) => ({ dish_id: dish.id, name: dish.name, price_paise: dish.pricePaise, spice_level: dish.spiceLevel, rating: dish.rating })),
   }))
     .filter((row) => input.max_eta_minutes === undefined || row.eta_minutes <= input.max_eta_minutes)
     .sort((a, b) => Number(b.is_open) - Number(a.is_open) || b.rating - a.rating || a.eta_minutes - b.eta_minutes
@@ -171,7 +172,11 @@ export async function viewCart(userId: string, input: z.infer<typeof contracts.c
   return getDatabase().transaction(async (tx) => cartView(tx, await activeCart(tx, userId, input.cart_id, "share")));
 }
 
-export async function addToCart(userId: string, input: z.infer<typeof contracts.addInput>) {
+export async function addToCart(
+  userId: string,
+  input: z.infer<typeof contracts.addInput>,
+  replace?: { id: string; version: number; dishId: string },
+) {
   return getDatabase().transaction(async (tx) => {
     const context = await lockCartOwner(tx, userId);
     let cart = await activeCart(tx, userId, undefined, "update");
@@ -192,6 +197,17 @@ export async function addToCart(userId: string, input: z.infer<typeof contracts.
     const restaurant = await readRestaurant(tx, dish.restaurantId, context.profile.city, true);
     assertRestaurantAvailable(restaurant, context.profile);
     assertEligibleDish(dish, context.profile);
+
+    if (replace) {
+      const lines = cart ? await cartRows(tx, cart.id) : [];
+      if (!cart || cart.id !== replace.id || cart.version !== replace.version
+        || lines.length !== 1 || lines[0].dish.id !== replace.dishId) {
+        throw new CommerceError("CART_CHANGED", "Your cart changed. Review it before replacing the current dish.");
+      }
+      if (dish.id !== replace.dishId) {
+        await tx.delete(cartItems).where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, replace.dishId)));
+      }
+    }
 
     if (!cart) {
       [cart] = await tx.insert(carts).values({ userId, restaurantId: restaurant.id }).returning();

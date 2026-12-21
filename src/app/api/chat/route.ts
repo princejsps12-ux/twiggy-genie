@@ -42,16 +42,21 @@ export function POST(request: NextRequest) {
         let answer = "";
         let model: string | undefined;
         const tools: ToolActivity[] = [];
+        let selection = turn.selection;
         const text = (delta: string) => { answer += delta; emit({ type: "text", delta }); };
         const activity = (item: ToolActivity) => { tools.push(item); emit({ type: "tool", activity: item }); };
         emit({ type: "thread", id: turn.threadId });
         try {
           await runChatTurn({
-            userId, message, pending: turn.pending,
+            userId, message, pending: turn.pending, selection,
+            setSelection: (value) => { selection = value; },
             setPending: (pending) => storePending(turn, pending),
             text, activity, cart: (cart) => emit({ type: "cart", cart }),
             readOnlyAnswer: async () => {
-              model = await streamGenieAnswer({ userId, profile, message, history: turn.history, text, activity });
+              model = await streamGenieAnswer({
+                userId, profile, message, history: turn.history, text, activity,
+                offer: (choices) => { selection = { choices, source: "browse", quantity: 1 }; },
+              });
             },
           });
         } catch (error) {
@@ -59,8 +64,8 @@ export function POST(request: NextRequest) {
           if (!answer) text("Genie couldn’t finish that reply. Your cart and any placed orders are available from their current status.");
         } finally {
           try {
-            await finishTurn(turn, { text: answer, tools, model });
-            emit({ type: "done", model });
+            await finishTurn(turn, { text: answer, tools, model, selection });
+            emit({ type: "done", model, text: answer, tools, cart: await viewCart(userId, {}) });
           } catch (error) {
             console.error("genie.transcript_failed", { code: (error as { code?: string }).code ?? "internal" });
           }
