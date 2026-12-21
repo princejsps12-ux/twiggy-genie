@@ -81,14 +81,15 @@ export const profiles = pgTable("profiles", {
   lng: doublePrecision("lng"),
   diet: dietType("diet").notNull(),
   allergens: allergens(),
-  defaultBudgetPaise: integer("default_budget_paise"),
+  defaultBudgetPaise: integer("default_budget_paise").notNull().default(50000),
   version: integer("version").default(1).notNull(),
 }, (t) => [
   check("profiles_coordinate_pair", sql`
     (${t.lat} is null and ${t.lng} is null)
     or (${t.lat} is not null and ${t.lng} is not null and ${t.lat} between -90 and 90 and ${t.lng} between -180 and 180)
   `),
-  check("profiles_budget", sql`${t.defaultBudgetPaise} >= 0`),
+  check("profiles_budget", sql`${t.defaultBudgetPaise} > 0`),
+  check("profiles_allergens_known", sql`${t.allergens} <@ ARRAY['dairy','egg','gluten','peanut','shellfish','soy','tree_nut']::text[]`),
 ]);
 
 function credentials() {

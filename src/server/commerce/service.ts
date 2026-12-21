@@ -3,6 +3,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDatabase } from "@/db/client";
 import { carts, cartItems, checkoutConfirmations, cities, dishes, orderItems, orders, profiles, restaurants, users } from "@/db/schema";
+import { savedArea } from "../catalog";
 import * as contracts from "./contracts";
 import {
   assertEligibleDish, assertRestaurantAvailable, CommerceError, confirmationLifetimeMs, deliveryEta,
@@ -24,16 +25,17 @@ async function readContext(db: Reader, userId: string, lock = false) {
   if (!row) throw new CommerceError("PROFILE_NOT_FOUND", "Dining profile not found.", 404);
 
   const { profile, city, kind } = row;
+  const approximate = savedArea(profile.city, profile.lat, profile.lng) === "centre";
   return {
     profile,
     kind,
     destination: {
       address: profile.address,
       city: profile.city,
-      lat: profile.lat ?? city.centerLat,
-      lng: profile.lng ?? city.centerLng,
+      lat: approximate ? city.centerLat : profile.lat ?? city.centerLat,
+      lng: approximate ? city.centerLng : profile.lng ?? city.centerLng,
     },
-    approximate: profile.lat === null || profile.lng === null,
+    approximate,
   };
 }
 

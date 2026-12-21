@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { getDatabase } from "../db/client";
 import { mcpTokens, profiles, sessions, users } from "../db/schema";
 import { credentialIsActive, digestToken, hashPassword, newToken, validTokenShape, verifyPassword } from "./credentials";
+import { findArea, savedArea } from "./catalog";
 import type { evalProfileSchema, profileSchema, signupSchema } from "./validation";
 
 const dayMs = 86_400_000;
@@ -13,14 +14,16 @@ export const sessionCookie = "twiggy_session";
 type ProfileInput = z.infer<typeof profileSchema>;
 
 function profileValues(input: ProfileInput) {
+  const area = input.area && input.area !== "centre" ? findArea(input.city, input.area) : undefined;
+  if (input.area && input.area !== "centre" && !area) throw new Error("Area must belong to the selected city.");
   return {
     city: input.city,
     diet: input.diet,
     allergens: input.allergens,
     address: input.address ?? null,
-    lat: input.lat ?? null,
-    lng: input.lng ?? null,
-    defaultBudgetPaise: input.budget == null ? null : input.budget * 100,
+    lat: area?.[1] ?? null,
+    lng: area?.[2] ?? null,
+    defaultBudgetPaise: (input.budget ?? 500) * 100,
   };
 }
 
@@ -92,7 +95,7 @@ export async function mintAccountMcpToken(userId: string) {
 
 export async function readProfile(userId: string) {
   const [profile] = await getDatabase().select().from(profiles).where(eq(profiles.userId, userId));
-  return profile;
+  return profile ? { ...profile, area: savedArea(profile.city, profile.lat, profile.lng) } : undefined;
 }
 
 export async function replaceProfile(userId: string, input: ProfileInput) {
@@ -100,5 +103,5 @@ export async function replaceProfile(userId: string, input: ProfileInput) {
     ...profileValues(input),
     version: sql`${profiles.version} + 1`,
   }).where(eq(profiles.userId, userId)).returning();
-  return profile;
+  return profile ? { ...profile, area: savedArea(profile.city, profile.lat, profile.lng) } : undefined;
 }

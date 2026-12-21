@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { cityNames } from "@/server/catalog";
+import { allergenNames, cityAreas, cityNames } from "@/server/catalog";
 import { diets } from "@/server/validation";
 
 type Profile = {
@@ -9,41 +9,42 @@ type Profile = {
   diet: string;
   allergens: string[];
   address: string | null;
-  lat: number | null;
-  lng: number | null;
+  area: string;
   defaultBudgetPaise: number | null;
 };
 
 const dietLabels = { veg: "Vegetarian", nonveg: "Non-vegetarian", jain: "Jain", eggetarian: "Eggetarian" };
 
 function ProfileFields({ profile }: { profile: Profile | null }) {
+  const [city, setCity] = useState((profile?.city ?? cityNames[0]) as keyof typeof cityAreas);
+  const [area, setArea] = useState(profile?.area ?? "centre");
   return (
     <>
       <div className="pair">
-        <label>City<select name="city" defaultValue={profile?.city}>{cityNames.map((city) => <option key={city}>{city}</option>)}</select></label>
+        <label>City<select name="city" value={city} onChange={(event) => { setCity(event.target.value as keyof typeof cityAreas); setArea("centre"); }}>{cityNames.map((city) => <option key={city}>{city}</option>)}</select></label>
         <label>Diet<select name="diet" defaultValue={profile?.diet}>{diets.map((diet) => <option key={diet} value={diet}>{dietLabels[diet]}</option>)}</select></label>
       </div>
-      <label>Allergens<input name="allergens" defaultValue={profile?.allergens.join(", ")} placeholder="peanut, dairy" /></label>
+      <fieldset><legend>Allergens</legend><div className="allergen-options">
+        {allergenNames.map((allergen) => <label key={allergen}><input type="checkbox" name="allergens" value={allergen} defaultChecked={profile?.allergens.includes(allergen)} />{allergen.replace("_", " ")}</label>)}
+      </div></fieldset>
       <label>Delivery address<input name="address" defaultValue={profile?.address ?? ""} maxLength={300} autoComplete="street-address" /></label>
-      <div className="pair">
-        <label>Latitude<input name="lat" type="number" min="-90" max="90" step="any" defaultValue={profile?.lat ?? ""} /></label>
-        <label>Longitude<input name="lng" type="number" min="-180" max="180" step="any" defaultValue={profile?.lng ?? ""} /></label>
-      </div>
-      <label>Default budget (₹)<input name="budget" type="number" min="0" max="1000000" defaultValue={profile?.defaultBudgetPaise == null ? "" : profile.defaultBudgetPaise / 100} /></label>
+      <label>Delivery area<select name="area" value={area} onChange={(event) => setArea(event.target.value)}>
+        <option value="centre">City centre (approximate ETA)</option>
+        {cityAreas[city].map(([name]) => <option key={name}>{name}</option>)}
+      </select></label>
+      <label>Default budget (₹)<input name="budget" type="number" min="1" max="1000000" required defaultValue={profile?.defaultBudgetPaise == null ? 500 : profile.defaultBudgetPaise / 100} /></label>
     </>
   );
 }
 
 function profileFromForm(form: FormData) {
-  const coordinate = (field: string) => form.get(field) === "" ? null : Number(form.get(field));
   return {
     city: form.get("city"),
     diet: form.get("diet"),
-    allergens: String(form.get("allergens") ?? "").split(",").map((item) => item.trim()).filter(Boolean),
+    allergens: form.getAll("allergens"),
     address: String(form.get("address") ?? "").trim() || null,
-    lat: coordinate("lat"),
-    lng: coordinate("lng"),
-    budget: coordinate("budget"),
+    area: form.get("area"),
+    budget: Number(form.get("budget")),
   };
 }
 

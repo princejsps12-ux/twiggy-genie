@@ -74,21 +74,20 @@ describe("credentials", () => {
 describe("eval minting and profile validation", () => {
   const profile = { diet: "jain", city: "Delhi", allergens: [" Peanut ", "peanut"], budget: 250 };
 
-  it("normalizes and deduplicates allergens and keeps zero budgets", () => {
-    expect(evalProfileSchema.parse({ ...profile, budget: 0 }).allergens).toEqual(["peanut"]);
-    expect(evalProfileSchema.parse({ ...profile, budget: 0 }).budget).toBe(0);
+  it("normalizes and deduplicates allergens", () => {
+    expect(evalProfileSchema.parse(profile).allergens).toEqual(["peanut"]);
   });
 
   it("rejects invalid cities, diet, budget, and caller-provided owner IDs", () => {
-    for (const bad of [{ city: "Unknown" }, { diet: "vegan" }, { budget: -1 }, { userId: "self" }]) {
+    for (const bad of [{ city: "Unknown" }, { diet: "vegan" }, { budget: -1 }, { budget: 0 }, { allergens: ["no"] }, { userId: "self" }]) {
       expect(evalProfileSchema.safeParse({ ...profile, ...bad }).success).toBe(false);
     }
   });
 
-  it("requires a valid coordinate pair when either coordinate is supplied", () => {
+  it("accepts only an area from the selected city and rejects caller-supplied coordinates", () => {
     expect(profileSchema.safeParse({ ...profile, lat: 26 }).success).toBe(false);
-    expect(profileSchema.safeParse({ ...profile, lat: 26, lng: 181 }).success).toBe(false);
-    expect(profileSchema.safeParse({ ...profile, lat: 26, lng: 80 }).success).toBe(true);
+    expect(profileSchema.safeParse({ ...profile, area: "Bandra" }).success).toBe(false);
+    expect(profileSchema.safeParse({ ...profile, area: "Saket" }).success).toBe(true);
   });
 
   it("uses a generous shared hourly window and does not trust client-forwarded IPs", () => {

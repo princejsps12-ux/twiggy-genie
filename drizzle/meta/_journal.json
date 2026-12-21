@@ -15,6 +15,13 @@
       "when": 1797842313023,
       "tag": "0001_preserve_zero_spice_level",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797844091220,
+      "tag": "0002_validate_profile_preferences",
+      "breakpoints": true
     }
   ]
 }

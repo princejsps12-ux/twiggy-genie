@@ -10,7 +10,7 @@ import { POST as cartItemRoute } from "@/app/api/cart/items/route";
 import { POST as mcp } from "@/app/mcp/route";
 import * as schema from "@/db/schema";
 import { mintEvalToken, replaceProfile } from "@/server/accounts";
-import { cityCenters } from "@/server/catalog";
+import { allergenNames, cityCenters } from "@/server/catalog";
 import { deliveryEta, haversineKm, orderStatus, orderTimeline } from "@/server/commerce/rules";
 import * as commerce from "@/server/commerce/service";
 import { digestToken } from "@/server/credentials";
@@ -52,7 +52,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await postgres.close(); });
 
-async function guest(diet: typeof schema.dietType.enumValues[number] = "veg", allergens: string[] = []) {
+async function guest(diet: typeof schema.dietType.enumValues[number] = "veg", allergens: (typeof allergenNames)[number][] = []) {
   const token = await mintEvalToken({ city: "Bengaluru", diet, allergens });
   const [row] = await database.select({ id: schema.mcpTokens.userId })
     .from(schema.mcpTokens).where(eq(schema.mcpTokens.tokenHash, digestToken(token)));
