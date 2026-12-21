@@ -126,21 +126,39 @@ describe("runtime configuration", () => {
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(new Response('{"candidates":[{}]}'));
     await expect(verifyGeminiModel("test-api-key", "gemini-missing", send))
-      .resolves.toEqual({ model: "gemini-3.8-flash", usedFallback: true });
+      .resolves.toEqual({ model: "gemini-3.5-flash", usedFallback: true });
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it("falls back to Flash-Lite if the current Flash model is temporarily unavailable", async () => {
+  it("retries 503 and 429 before moving to the next Flash model", async () => {
+    const pause = vi.fn(async (_ms: number) => undefined);
     const send = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "3" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(new Response('{"candidates":[{}]}'));
-    await expect(verifyGeminiModel("test-api-key", undefined, send))
-      .resolves.toEqual({ model: "gemini-3.5-flash-lite", usedFallback: true });
+    await expect(verifyGeminiModel("test-api-key", "", send, pause))
+      .resolves.toEqual({ model: "gemini-3.5-flash", usedFallback: true });
+    expect(pause.mock.calls).toEqual([[500], [3000]]);
+    expect(send.mock.calls.map(([url]) => url)).toEqual([
+      ...Array(3).fill("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"),
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
+    ]);
   });
 
-  it("surfaces provider limits without treating them as an unavailable model", async () => {
-    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 429 }));
-    await expect(verifyGeminiModel("test-api-key", "gemini-custom", send)).rejects.toThrow("HTTP 429");
+  it("tries Flash-Lite only after both full Flash models fail", async () => {
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response('{"candidates":[{}]}'));
+    await expect(verifyGeminiModel("test-api-key", "", send))
+      .resolves.toEqual({ model: "gemini-3.5-flash-lite", usedFallback: true });
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it("surfaces invalid credentials instead of trying other models", async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 403 }));
+    await expect(verifyGeminiModel("test-api-key", "gemini-custom", send)).rejects.toThrow("HTTP 403");
     expect(send).toHaveBeenCalledOnce();
   });
 });

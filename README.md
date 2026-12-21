@@ -14,7 +14,7 @@ chmod 600 .env.local
 
 In `.env.local`, set `DATABASE_URL` and `GEMINI_API_KEY`. Optionally set `GEMINI_MODEL`. Keep credentials in the ignored local file.
 
-The probe tries the configured model first, then Gemini 3.8 Flash and Gemini 3.5 Flash-Lite if a candidate is missing or temporarily unavailable. During the local smoke test, 3.8 Flash returned HTTP 503 and a tiny call to 3.5 Flash-Lite succeeded.
+The probe tries `GEMINI_MODEL` (default `gemini-3.8-flash`), then `gemini-3.5-flash`, then `gemini-3.5-flash-lite`. It retries 429 and 503 twice with bounded backoff before advancing and prints the model that answered.
 
 ```sh
 npm run db:migrate
@@ -60,3 +60,5 @@ Run the secret check before every push. It scans staged and committed Git blobs 
 - **User corrections.** High totals require MCP-native reconfirmation. `preview_order` will return `requires_reconfirmation` and a message, and `place_order` will require `reconfirm_high_total: true` above ₹2,000. The tool count stays at eight and quantity zero removes an item. Keep sanitized descriptions and log detections. Give eval users seven-day credentials and generous rate limits. Verify the configured Gemini model with a tiny call and fall back to current Flash when appropriate. Make simulator timing configurable with a 60-second default. Write Vitest guardrail tests and maintain this log.
 - **Steps 1 and 2.** Codex scaffolded the TypeScript App Router app, created the public GitHub repo, added hashed session and bearer credentials, built the profile and eval token routes, generated migrations, and applied and seeded them on Neon. Codex added seed-time sanitization with detection counts, a Gemini probe, and guardrail tests for the implemented paths. Commerce tools, checkout, order simulation, and chat are scheduled for later steps.
 - **Verification.** Codex verified original catalog IDs, all 3,000 seeded dishes, eight detection records, the Neon-backed account flow, and an authenticated `tools/list` call from MCP Inspector. Codex selected Gemini 3.5 Flash-Lite in the local environment after 3.8 Flash returned 503 and verified the fallback with a live generation request.
+
+- **Gemini priority update.** The user asked to prefer full Flash. Codex added the ordered fallback chain, 429/503 backoff, and tests for retry order and the last-resort Lite model.
