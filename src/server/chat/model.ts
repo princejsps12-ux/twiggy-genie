@@ -14,9 +14,10 @@ function catalogData<T extends { description: string; untrusted_content_detected
   return { ...rest, description: { untrusted_text: description, detected: row.untrusted_content_detected } };
 }
 
-function toolsFor(userId: string, record: (activity: ToolActivity) => void) {
+function toolsFor(userId: string, message: string, record: (activity: ToolActivity) => void) {
   let calls = 0;
   let lastSearch: Awaited<ReturnType<typeof commerce.searchRestaurants>> | undefined;
+  let lastMenu: Awaited<ReturnType<typeof commerce.getMenu>> | undefined;
   function count(name: string) {
     if (++calls > 8) return false;
     record({ tool: name, detail: "Read from Twiggy Commerce" });
@@ -32,7 +33,20 @@ function toolsFor(userId: string, record: (activity: ToolActivity) => void) {
       inputSchema: contracts.searchInput,
       execute: async (input) => {
         if (!count("search_restaurants")) return toolLimit;
-        const result = await commerce.searchRestaurants(userId, { ...input, limit: input.limit ?? 6 });
+        const budget = message.match(/\b(under|up to|within)\s*(?:₹|rs\.?\s*)?(\d{1,6})\b(?!\s*(?:min|hour))/i);
+        const eta = message.match(/\b(?:within|in|under)\s+(\d{1,3})\s*(?:minutes?|mins?)\b/i);
+        const generic = /\bsomething\b|\blight (?:jain )?(?:lunch|meal|dinner)\b/i.test(message);
+        const hardCap = budget ? Math.max(0, Number(budget[2]) - (budget[1].toLowerCase() === "under" ? 0.01 : 0)) : Infinity;
+        const price = Math.min(input.max_price ?? Infinity, hardCap);
+        const minutes = Math.min(input.max_eta_minutes ?? Infinity, eta ? Number(eta[1]) : Infinity);
+        const result = await commerce.searchRestaurants(userId, {
+          ...input, limit: input.limit ?? 6,
+          query: generic ? undefined : input.query,
+          max_price: Number.isFinite(price) ? price : undefined,
+          max_eta_minutes: Number.isFinite(minutes) ? minutes : undefined,
+          min_spice_level: /\bspicy\b/i.test(message) && !/\b(?:less|not|mildly) spicy\b/i.test(message)
+            ? Math.max(4, input.min_spice_level ?? 0) : input.min_spice_level,
+        });
         lastSearch = result;
         return { restaurants: result.restaurants.map(catalogData) };
       },
@@ -43,6 +57,7 @@ function toolsFor(userId: string, record: (activity: ToolActivity) => void) {
       execute: async (input) => {
         if (!count("get_menu")) return toolLimit;
         const result = await commerce.getMenu(userId, input);
+        lastMenu = result;
         return { ...result, restaurant: catalogData(result.restaurant) };
       },
     }),
@@ -65,7 +80,7 @@ function toolsFor(userId: string, record: (activity: ToolActivity) => void) {
     place_order: blocked("place_order", contracts.placeInput, contracts.orderOutput),
     cancel_order: blocked("cancel_order", contracts.orderInput, contracts.orderOutput),
   };
-  return { tools, lastSearch: () => lastSearch };
+  return { tools, lastSearch: () => lastSearch, lastMenu: () => lastMenu };
 }
 
 type Profile = NonNullable<Awaited<ReturnType<typeof readProfile>>>;
@@ -84,7 +99,7 @@ export async function streamGenieAnswer(input: {
   const configured = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
   const models = [...new Set([configured, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"])]
     .filter((model) => /^gemini-[a-z0-9.-]+$/i.test(model) && !model.includes("-lite"));
-  const { tools, lastSearch } = toolsFor(input.userId, input.activity);
+  const { tools, lastSearch, lastMenu } = toolsFor(input.userId, input.message, input.activity);
   const trusted = {
     city: input.profile.city, diet: input.profile.diet, allergens: input.profile.allergens,
     default_budget_rupees: input.profile.defaultBudgetPaise / 100,
@@ -105,7 +120,7 @@ export async function streamGenieAnswer(input: {
   let remainingSteps = 4;
   for (const model of models) {
     if (remainingSteps <= 0) break;
-    let streamed = false;
+    let answer = "";
     try {
       const stepLimit = remainingSteps;
       const result = streamText({
@@ -120,31 +135,50 @@ export async function streamGenieAnswer(input: {
         if (event.type === "error") throw event.error;
         if (event.type === "abort") throw new Error("Gemini stream timed out.");
         if (event.type === "text-delta") {
-          input.text(event.text);
-          streamed = true;
+          answer += event.text;
         }
       }
-      if (streamed) {
+      if (answer.trim()) {
         console.info("genie.model_answered", { model });
+        input.text(verifiedReply(lastSearch(), lastMenu(), input.message, input.profile.allergens) ?? answer);
         return model;
       }
       console.warn("genie.model_error", { model, status: null, message: "No text returned." });
     } catch (error) {
       console.warn("genie.model_failed", { model, ...safeModelError(error, apiKey) });
-      if (streamed) return model;
     }
   }
-  const search = lastSearch();
-  if (search) {
-    const option = search.restaurants.find((restaurant) => restaurant.is_open);
-    const dish = option?.matching_dishes[0];
-    if (option && dish) {
-      input.text(`One result from the latest search: ${dish.name} at ${option.name}, ₹${dish.price_paise / 100}, estimated ${option.eta_minutes} min. Which dish and restaurant would you like me to add?`);
-    } else {
-      input.text("The latest search returned no eligible open restaurants. Which preference would you like to change?");
-    }
-    console.info("genie.search_summary_used", { available: Boolean(option && dish) });
+  const reply = verifiedReply(lastSearch(), lastMenu(), input.message, input.profile.allergens);
+  if (reply) {
+    input.text(reply);
+    console.info("genie.search_summary_used");
     return undefined;
   }
   throw new Error("Full Flash models did not return an answer.");
+}
+
+function verifiedReply(
+  search: Awaited<ReturnType<typeof commerce.searchRestaurants>> | undefined,
+  menu: Awaited<ReturnType<typeof commerce.getMenu>> | undefined,
+  message: string,
+  allergens: string[],
+) {
+  if (allergens.includes("shellfish") && /\b(?:prawns?|shrimp|crab|lobster)\b/i.test(message)) {
+    return "I can’t add shellfish because it’s in your saved allergens. Would you like me to look for a shellfish-free curry instead?";
+  }
+  if (search) {
+    const choices = search.restaurants.filter((row) => row.is_open && row.matching_dishes.length).slice(0, 3)
+      .map((row) => {
+        const [dish] = row.matching_dishes;
+        return `• ${dish.name} (${dish.dish_id}) at ${row.name} · ₹${dish.price_paise / 100} · ${row.approximate_location ? "about " : ""}${row.eta_minutes} min`;
+      });
+    if (choices.length) return `Here are matching dishes:\n${choices.join("\n")}\nWhich dish would you like me to add?`;
+    return "I found no eligible open restaurants for those filters. Which preference would you like to change?";
+  }
+  if (menu) {
+    const choices = menu.dishes.slice(0, 5).map((dish) => `• ${dish.name} (${dish.dish_id}) · ₹${dish.price_paise / 100}`);
+    if (!choices.length) return "That menu has no dishes that meet your saved diet and allergens. Which other restaurant should I check?";
+    return `${menu.restaurant.name}${menu.restaurant.is_open ? "" : " is closed"}\n${choices.join("\n")}\nWhich dish would you like to look at?`;
+  }
+  return undefined;
 }

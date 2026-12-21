@@ -106,7 +106,7 @@ Sign in and choose **Open Genie chat** on your dining profile. The chat shows to
 
 **Checkout.** After displaying a preview, Genie stores its exact ID and expiry on that thread. Only a standalone `yes`, `haan`, `confirm`, or `place it` (or the documented Hindi equivalent) can advance that checkout. An intervening message clears the pending approval. Above ₹2,000, the first yes asks explicitly for a second yes, and only the second one can place the order. MCP clients continue to use their explicit `reconfirm_high_total` input.
 
-The AI SDK receives the authenticated profile from the server and runs up to four model steps and eight read calls per turn. The server executes writes after its action checks. Catalog descriptions are marked as untrusted data when sent to the model. Production uses the full `gemini-3-flash-preview` model, which answered the Vercel probe. Genie falls back only to other full Flash models and logs provider failures and the model that answered.
+The AI SDK receives the authenticated profile from the server and runs up to four model steps and eight read calls per turn. The server executes writes after its action checks. Catalog descriptions are marked as untrusted data when sent to the model. Recommendations use dish IDs, prices, and ETAs from the service result. Production uses the full `gemini-3-flash-preview` model, which answered the Vercel probe. Genie falls back only to other full Flash models and logs provider failures and the model that answered.
 
 ## AI usage log
 
