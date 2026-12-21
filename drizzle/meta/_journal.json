@@ -22,6 +22,13 @@
       "when": 1797844091220,
       "tag": "0002_validate_profile_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797844205647,
+      "tag": "0003_persist_chat_approval",
+      "breakpoints": true
     }
   ]
 }

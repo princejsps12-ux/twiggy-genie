@@ -332,3 +332,40 @@ export async function cancelOrder(userId: string, input: z.infer<typeof contract
     return orderView(order, await readOrderItems(tx, order.id), now);
   });
 }
+
+export async function chatCatalog(userId: string) {
+  const db = getDatabase();
+  const { profile } = await readContext(db, userId);
+  const rows = await db.select({
+    dish: dishes,
+    restaurantId: restaurants.id,
+    restaurantName: restaurants.name,
+    isOpen: restaurants.isOpen,
+  }).from(dishes).innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+    .where(eq(restaurants.city, profile.city)).orderBy(asc(dishes.id));
+  return rows.map((row) => ({ ...row, restriction: dishRestriction(row.dish, profile) }));
+}
+
+export async function swapCartItem(userId: string, sourceId: string, replacementId: string) {
+  return getDatabase().transaction(async (tx) => {
+    const context = await lockCartOwner(tx, userId);
+    const cart = await activeCart(tx, userId, undefined, "update");
+    if (!cart) throw new CommerceError("EMPTY_CART", "Your cart is empty.");
+    const lines = await cartRows(tx, cart.id, true);
+    const source = lines.find((line) => line.dish.id === sourceId);
+    const [replacement] = await tx.select().from(dishes).where(eq(dishes.id, replacementId)).for("share");
+    if (!source || !replacement || replacement.restaurantId !== cart.restaurantId || replacement.spiceLevel >= source.dish.spiceLevel) {
+      throw new CommerceError("INVALID_SWAP", "The cart or menu has changed. Please choose a replacement again.");
+    }
+    assertRestaurantAvailable(await readRestaurant(tx, cart.restaurantId, context.profile.city, true), context.profile);
+    assertEligibleDish(replacement, context.profile);
+    const quantity = source.quantity + (lines.find((line) => line.dish.id === replacement.id)?.quantity ?? 0);
+    if (quantity > 100) throw new CommerceError("QUANTITY_LIMIT", "The replacement would exceed the maximum quantity.");
+    await tx.delete(cartItems).where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, sourceId)));
+    await tx.insert(cartItems).values({ cartId: cart.id, dishId: replacement.id, restaurantId: cart.restaurantId, quantity })
+      .onConflictDoUpdate({ target: [cartItems.cartId, cartItems.dishId], set: { quantity } });
+    const [updated] = await tx.update(carts).set({ version: cart.version + 1, updatedAt: new Date() })
+      .where(eq(carts.id, cart.id)).returning();
+    return cartView(tx, updated);
+  });
+}

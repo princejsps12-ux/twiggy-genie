@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { allergenNames, cityAreas, cityNames } from "@/server/catalog";
 import { diets } from "@/server/validation";
@@ -134,6 +135,7 @@ export default function AccountPanel() {
       </form>
       {profile ? (
         <div className="token">
+          <Link href="/chat">Open Genie chat</Link>
           <button className="quiet" disabled={busy} onClick={() => void run(async () => {
             setToken((await send("/api/mcp-token", "POST")).token);
           })}>Create MCP token</button>

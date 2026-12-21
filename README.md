@@ -98,6 +98,16 @@ npm run check:secrets
 
 Run the secret check before every push. It scans staged and committed Git blobs and compares them against the credentials in the ignored local environment file without printing their values.
 
+## Genie chat
+
+Sign in and choose **Open Genie chat** on your dining profile. The chat shows tool activity and the live cart. Conversations and pending approvals belong to the signed-in user. `POST /api/chat` also accepts an eval bearer with `{"message":"…","thread_id":"…"}`. Omit the thread ID on the first request and reuse the ID from its streamed `thread` event. `GET /api/chat?thread_id=…` returns the saved transcript for that user.
+
+**Ask vs act.** If a requested dish or restaurant matches more than one target, Genie asks one clarifying question and runs zero write tools. “Make it two” follows the same rule on an empty cart or one with multiple lines. With exactly one line, Genie sets its quantity to two. For a milder swap, the source must identify one cart line. The server chooses an eligible lower-spice replacement from the same restaurant and changes both items in one transaction.
+
+**Checkout.** After displaying a preview, Genie stores its exact ID and expiry on that thread. Only a standalone `yes`, `haan`, `confirm`, or `place it` (or the documented Hindi equivalent) can advance that checkout. An intervening message clears the pending approval. Above ₹2,000, the first yes asks explicitly for a second yes, and only the second one can place the order. MCP clients continue to use their explicit `reconfirm_high_total` input.
+
+The AI SDK receives the authenticated profile from the server and runs up to four model steps and eight read calls per turn. The server executes writes after its action checks. Catalog descriptions are marked as untrusted data when sent to the model. Production uses the full `gemini-3-flash-preview` model, which answered the Vercel probe. Genie falls back only to other full Flash models and logs provider failures and the model that answered.
+
 ## AI usage log
 
 - **Research.** Codex inspected and compared the contest CSV and JSON files, identified eight prompt-injected descriptions, and drafted the architecture and build sequence.
@@ -109,3 +119,4 @@ Run the secret check before every push. It scans staged and committed Git blobs 
 - **Step 3.** Codex implemented the shared commerce service, typed MCP and REST interfaces, a five-minute quote, stage timing, and guarded checkout. Vitest covers the rejection cases the user requested and verifies both transports use the same rules.
 - **Commerce production smoke.** Codex ran search, menu, cart, preview, placement, and tracking with an Inspector eval token on Vercel. A separate REST run exercised high-total reconfirmation, confirmation replay rejection, and cancellation. Inspector's strict schema report prompted an explicit JSON Schema union for nullable delivery addresses on city-only profiles.
 - **Profile correction.** The user found that free-text allergens accepted “no.” Codex replaced free text with the dataset allergen checklist, added a city-scoped area picker, and migrated invalid stored allergens and missing or nonpositive budgets. New profiles default to ₹500 and an approximate city-centre ETA.
+- **Genie and model diagnostics.** Codex logged model inventory and exact errors on Vercel, selected the responding full Flash model, and added streaming chat and persisted per-thread approval state. The user specified that ambiguous requests must ask once without writes and that checkout requires an affirmative reply tied to the preview. Vitest covers these rules, including declines, injected preapproval, and high-total reconfirmation.

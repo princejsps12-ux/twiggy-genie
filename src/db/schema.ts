@@ -184,11 +184,22 @@ export const orderItems = pgTable("order_items", {
   check("order_items_positive", sql`${t.quantity} > 0 and ${t.unitPricePaise} > 0`),
 ]);
 
+export type PendingCheckout = {
+  id: string;
+  expiresAt: string;
+  totalPaise: number;
+  highTotal: boolean;
+  secondYes: boolean;
+};
+
 export const chatThreads = pgTable("chat_threads", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id),
   createdAt: createdAt(),
-});
+  pendingCheckout: jsonb("pending_checkout").$type<PendingCheckout>(),
+  leaseId: uuid("lease_id"),
+  leaseUntil: instant("lease_until"),
+}, (t) => [index("chat_threads_owner_created_idx").on(t.userId, t.createdAt)]);
 
 export const chatMessages = pgTable("chat_messages", {
   id: id(),
