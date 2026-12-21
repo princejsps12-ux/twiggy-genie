@@ -241,6 +241,9 @@ describe("REST and MCP adapters", () => {
       "search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order", "place_order", "track_order", "cancel_order",
     ]);
     expect(discovery.result.tools.every((tool: { inputSchema: unknown; outputSchema: unknown }) => tool.inputSchema && tool.outputSchema)).toBe(true);
+    expect(discovery.result.tools[4].outputSchema.properties.delivery_address.properties.address).toMatchObject({
+      anyOf: [{ type: "string", minLength: 1 }, { type: "null" }],
+    });
 
     const args = { dish_id: "D0002", quantity: 1 };
     const rest = await cartItemRoute(post("/api/cart/items", token, args));

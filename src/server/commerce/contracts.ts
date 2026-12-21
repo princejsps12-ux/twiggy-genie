@@ -89,7 +89,7 @@ export const cartOutput = z.object({
   total_paise: paise,
 });
 const deliveryAddress = z.object({
-  city: z.string(), address: z.string().nullable(), lat: z.number(), lng: z.number(),
+  city: z.string(), address: z.string().min(1).nullable(), lat: z.number(), lng: z.number(),
 });
 export const quoteSchema = z.object({
   restaurant_id: restaurantId,
