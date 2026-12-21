@@ -85,7 +85,7 @@ export async function diagnoseGemini(apiKey: string) {
   } while (pageToken);
   const fullFlash = inventory.filter((name) => /^gemini-\d+\.\d+-flash$/.test(name))
     .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }));
-  const candidates = [...new Set([process.env.GEMINI_MODEL || defaultFlash, "gemini-3.5-flash", ...fullFlash.slice(0, 4), "gemini-3.5-flash-lite"])];
+  const candidates = [...new Set([process.env.GEMINI_MODEL || defaultFlash, "gemini-3.5-flash", ...fullFlash, "gemini-3-flash-preview", "gemini-3.5-flash-lite"])];
   const results = await Promise.all(candidates.filter((name) => /^gemini-[a-z0-9.-]+$/i.test(name)).map(async (model) => {
     let record;
     try {
