@@ -4,7 +4,7 @@ import { commerceRoute, invalidCommerceInput } from "@/server/commerce/rest";
 import { searchRestaurants } from "@/server/commerce/service";
 import { json } from "@/server/http";
 
-const numbers = new Set(["price_band", "max_price", "min_rating", "max_eta_minutes", "limit"]);
+const numbers = new Set(["price_band", "max_price", "min_rating", "max_eta_minutes", "min_spice_level", "limit"]);
 const flags = new Set(["veg", "include_closed"]);
 
 export function GET(request: NextRequest) {

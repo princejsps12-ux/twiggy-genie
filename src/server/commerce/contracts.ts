@@ -16,6 +16,7 @@ export const searchInput = z.strictObject({
   max_price: rupees.optional().describe("Maximum per-dish price in rupees."),
   min_rating: z.number().min(0).max(5).optional(),
   max_eta_minutes: minutes.optional(),
+  min_spice_level: z.number().int().min(0).max(5).optional(),
   query: z.string().trim().min(1).max(100).optional().describe("Search for a restaurant or dish name."),
   include_closed: z.boolean().optional(),
   limit: z.number().int().min(1).max(50).optional(),
@@ -70,6 +71,7 @@ export const searchOutput = z.object({
   restaurants: z.array(restaurant.extend(eta.shape).extend({
     matching_dish_count: z.number().int().positive(),
     min_price_paise: paise,
+    matching_dishes: z.array(dish.pick({ dish_id: true, name: true, price_paise: true, spice_level: true })),
   })),
 });
 export const menuOutput = z.object({ restaurant, dishes: z.array(dish) });

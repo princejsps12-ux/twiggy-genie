@@ -43,7 +43,7 @@ beforeAll(async () => {
     { ...dish, id: "D0002", name: "Peanut Upma", allergens: ["peanut"], prepMinutes: 30 },
     { ...dish, id: "D0003", name: "Chicken", vegType: "nonveg", jainFriendly: false },
     { ...dish, id: "D0004", name: "Egg Dosa", vegType: "egg", jainFriendly: false, allergens: ["egg"] },
-    { ...dish, id: "D0005", name: "Onion Dosa", jainFriendly: false, prepMinutes: 18 },
+    { ...dish, id: "D0005", name: "Onion Dosa", jainFriendly: false, spiceLevel: 4, prepMinutes: 18 },
     { ...dish, id: "D0006", restaurantId: "R002" },
     { ...dish, id: "D0007", restaurantId: "R003", pricePaise: 35_000 },
     { ...dish, id: "D0008", name: "High Total Dosa", pricePaise: 200_001 },
@@ -140,6 +140,8 @@ describe("shared commerce rules", () => {
       .resolves.toEqual({ restaurants: [] });
     const menu = await commerce.getMenu(id, { restaurant_id: "R001" });
     expect(menu.dishes.map((item) => item.dish_id)).not.toContain("D0002");
+    const spicy = await commerce.searchRestaurants(id, { ...query, min_spice_level: 4 });
+    expect(spicy.restaurants[0].matching_dishes.every((item) => item.spice_level >= 4)).toBe(true);
   });
 
   it("uses the highest preparation time across the cart and Haversine travel", async () => {

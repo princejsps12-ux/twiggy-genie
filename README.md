@@ -83,7 +83,7 @@ REST calls accept a session cookie or the same MCP bearer. MCP tools use typed J
 | `track_order` | `GET /api/orders/{order_id}` |
 | `cancel_order` | `POST /api/orders/{order_id}/cancel` |
 
-Search accepts `cuisine`, `veg`, `price_band`, `max_price`, `min_rating`, `max_eta_minutes`, `query`, `include_closed`, and `limit`. The profile budget supplies the default search price cap. ETA uses the highest eligible prep time plus Haversine travel at 25 km/h. Cart previews use the highest prep time of the dishes in the cart. A city center is used when a profile lacks coordinates, with `approximate_location` flagged.
+Search accepts `cuisine`, `veg`, `price_band`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice_level`, `query`, `include_closed`, and `limit`. The profile budget supplies the default search price cap. ETA uses the highest eligible prep time plus Haversine travel at 25 km/h. Cart previews use the highest prep time of the dishes in the cart. A city center is used when a profile lacks coordinates, with `approximate_location` flagged.
 
 Quantity sets the absolute line quantity, and zero removes a line. Quotes expire after five minutes and apply to one version of the owner's cart and profile. Orders above ₹2,000 require `reconfirm_high_total: true` after reconfirmation. Order stages are spaced by `SIMULATOR_STAGE_GAP_SECONDS` (default 60), and cancellation closes at `OUT_FOR_DELIVERY`.
 

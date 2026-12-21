@@ -87,6 +87,7 @@ export async function searchRestaurants(userId: string, input: z.infer<typeof co
 
   for (const { restaurant, dish } of rows) {
     if (dishRestriction(dish, context.profile) || (input.veg && dish.vegType !== "veg") || dish.pricePaise > priceCap) continue;
+    if (input.min_spice_level !== undefined && dish.spiceLevel < input.min_spice_level) continue;
     if (query && !restaurant.name.toLowerCase().includes(query) && !dish.name.toLowerCase().includes(query)) continue;
     const match = matches.get(restaurant.id);
     if (match) match.dishes.push(dish);
@@ -98,6 +99,8 @@ export async function searchRestaurants(userId: string, input: z.infer<typeof co
     ...deliveryEta(restaurant, context.destination, Math.max(...available.map((dish) => dish.prepMinutes)), context.approximate),
     matching_dish_count: available.length,
     min_price_paise: Math.min(...available.map((dish) => dish.pricePaise)),
+    matching_dishes: available.sort((a, b) => b.rating - a.rating || a.pricePaise - b.pricePaise || a.id.localeCompare(b.id))
+      .slice(0, 3).map((dish) => ({ dish_id: dish.id, name: dish.name, price_paise: dish.pricePaise, spice_level: dish.spiceLevel })),
   }))
     .filter((row) => input.max_eta_minutes === undefined || row.eta_minutes <= input.max_eta_minutes)
     .sort((a, b) => Number(b.is_open) - Number(a.is_open) || b.rating - a.rating || a.eta_minutes - b.eta_minutes
