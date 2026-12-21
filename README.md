@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering assistant for the India AI Open hiring contest. The current milestone includes account setup, dining profiles, contest catalog import, and authenticated MCP transport.
+Twiggy Genie is a food-ordering assistant for the India AI Open hiring contest. The current milestone includes account setup, dining profiles, contest catalog import, and the REST and MCP commerce APIs.
 
 ## Local setup
 
@@ -27,23 +27,65 @@ Open [http://localhost:3000](http://localhost:3000) to sign up, sign in, edit yo
 
 ## MCP Inspector
 
-Run this in another terminal while the app is running. The Inspector CLI uses the Modern Streamable HTTP protocol and lists the registered tools; this milestone returns an empty list until the eight commerce tools are connected in step 3.
-
-The production deployment is [twiggy-genie-mu.vercel.app](https://twiggy-genie-mu.vercel.app). To test production, replace `http://localhost:3000` in both commands below with `https://twiggy-genie-mu.vercel.app`. Mint the eval token from the same base URL you use for `/mcp`.
+The production app is [twiggy-genie-mu.vercel.app](https://twiggy-genie-mu.vercel.app). Run these commands with Inspector 2.20.0 and `jq`. For a local test after `npm run dev`, set `BASE=http://localhost:3000`. Keep the same token for the entire flow so every call uses the same cart.
 
 ```sh
-TOKEN="$(curl --fail --silent --show-error http://localhost:3000/api/eval/token \
+BASE=https://twiggy-genie-mu.vercel.app
+TOKEN="$(curl --fail --silent --show-error "$BASE/api/eval/token" \
   -H 'Content-Type: application/json' \
-  --data '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":300}' \
-  | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0, "utf8")).token)')"
+  --data '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":450}' \
+  | jq -er '.token')"
 
-npx --yes --package=@modelcontextprotocol/inspector@2.20.0 inspector --cli \
-  --protocol-era modern http://localhost:3000/mcp --transport http \
-  --header "Authorization: Bearer $TOKEN" --method tools/list
-unset TOKEN
+inspect_twiggy() {
+  npx --yes --package=@modelcontextprotocol/inspector@2.20.0 inspector --cli \
+    --protocol-era modern "$BASE/mcp" --transport http \
+    --header "Authorization: Bearer $TOKEN" "$@"
+}
+
+inspect_twiggy --method tools/list | jq -r '.tools[].name'
+inspect_twiggy --method tools/call --tool-name search_restaurants \
+  --tool-args-json '{"query":"Chaat Hub 1","veg":true,"max_price":450}' \
+  | jq '.structuredContent.restaurants[] | {restaurant_id, name, eta_minutes}'
+inspect_twiggy --method tools/call --tool-name get_menu \
+  --tool-args-json '{"restaurant_id":"R001"}' \
+  | jq '.structuredContent.dishes[] | select(.dish_id == "D0001") | {dish_id, name, price_paise}'
+inspect_twiggy --method tools/call --tool-name add_to_cart \
+  --tool-args-json '{"dish_id":"D0001","quantity":1}' \
+  | jq '.structuredContent | {cart_id, total_paise}'
+PREVIEW="$(inspect_twiggy --method tools/call --tool-name preview_order --tool-args-json '{"max_total":450}')"
+printf '%s\n' "$PREVIEW" | jq '.structuredContent | {total_paise, requires_reconfirmation, message}'
+CONFIRMATION="$(printf '%s\n' "$PREVIEW" | jq -er '.structuredContent.confirmation_id')"
+# Confirm the displayed quote before placing the simulated order.
+PLACED="$(inspect_twiggy --method tools/call --tool-name place_order \
+  --tool-args-json "$(jq -cn --arg id "$CONFIRMATION" '{confirmation_id:$id}')")"
+printf '%s\n' "$PLACED" | jq '.structuredContent | {order_id, status}'
+ORDER="$(printf '%s\n' "$PLACED" | jq -er '.structuredContent.order_id')"
+inspect_twiggy --method tools/call --tool-name track_order \
+  --tool-args-json "$(jq -cn --arg id "$ORDER" '{order_id:$id}')" \
+  | jq '.structuredContent | {order_id, status}'
+unset TOKEN CONFIRMATION ORDER PREVIEW PLACED
 ```
 
-Inspector 2.20.0 declares Node 22.23.4+ in the 22 line or Node 24.22.1+ in the 24 line. The eval endpoint issues a fresh identity and bearer on every successful request, with a seven-day expiration and a database-backed limit of 600 mints per hour per Vercel source IP. Local requests share a bucket. A signed-in account can create a separate 30-day MCP token from the profile page. Both credential types are stored as hashes.
+Inspector 2.20.0 declares Node 22.23.4+ in the 22 line or Node 24.22.1+ in the 24 line. Eval users and bearers expire after seven days. Vercel allows 600 eval mints per hour per source IP, and local requests share a bucket. Signed-in users can create a separate 30-day MCP token from the profile page.
+
+## Commerce API
+
+REST calls accept a session cookie or the same MCP bearer. MCP tools use typed JSON arguments and return structured results. Prices and totals in responses are in paise. The search `max_price` and preview `max_total` inputs are in rupees.
+
+| MCP tool | REST route |
+| --- | --- |
+| `search_restaurants` | `GET /api/restaurants` |
+| `get_menu` | `GET /api/restaurants/{restaurant_id}/menu` |
+| `add_to_cart` | `POST /api/cart/items` |
+| `view_cart` | `GET /api/cart` |
+| `preview_order` | `POST /api/orders/preview` |
+| `place_order` | `POST /api/orders` |
+| `track_order` | `GET /api/orders/{order_id}` |
+| `cancel_order` | `POST /api/orders/{order_id}/cancel` |
+
+Search accepts `cuisine`, `veg`, `price_band`, `max_price`, `min_rating`, `max_eta_minutes`, `query`, `include_closed`, and `limit`. The profile budget supplies the default search price cap. ETA uses the highest eligible prep time plus Haversine travel at 25 km/h. Cart previews use the highest prep time of the dishes in the cart. A city center is used when a profile lacks coordinates, with `approximate_location` flagged.
+
+Quantity sets the absolute line quantity, and zero removes a line. Quotes expire after five minutes and apply to one version of the owner's cart and profile. Orders above ₹2,000 require `reconfirm_high_total: true` after reconfirmation. Order stages are spaced by `SIMULATOR_STAGE_GAP_SECONDS` (default 60), and cancellation closes at `OUT_FOR_DELIVERY`.
 
 ## Checks
 
@@ -62,6 +104,6 @@ Run the secret check before every push. It scans staged and committed Git blobs 
 - **User corrections.** High totals require MCP-native reconfirmation. `preview_order` will return `requires_reconfirmation` and a message, and `place_order` will require `reconfirm_high_total: true` above ₹2,000. The tool count stays at eight and quantity zero removes an item. Keep sanitized descriptions and log detections. Give eval users seven-day credentials and generous rate limits. Verify the configured Gemini model with a tiny call and fall back to current Flash when appropriate. Make simulator timing configurable with a 60-second default. Write Vitest guardrail tests and maintain this log.
 - **Steps 1 and 2.** Codex scaffolded the TypeScript App Router app, created the public GitHub repo, added hashed session and bearer credentials, built the profile and eval token routes, generated migrations, and applied and seeded them on Neon. Codex added seed-time sanitization with detection counts, a Gemini probe, and guardrail tests for the implemented paths. Commerce tools, checkout, order simulation, and chat are scheduled for later steps.
 - **Verification.** Codex verified original catalog IDs, all 3,000 seeded dishes, eight detection records, the Neon-backed account flow, and an authenticated `tools/list` call from MCP Inspector. Codex selected Gemini 3.5 Flash-Lite in the local environment after 3.8 Flash returned 503 and verified the fallback with a live generation request.
-
 - **Gemini priority update.** The user asked to prefer full Flash. Codex added the ordered fallback chain, 429/503 backoff, and tests for retry order and the last-resort Lite model.
 - **Production transport deployment.** Codex linked the GitHub repository to the Vercel Hobby project, set Production variables in Vercel, deployed the pinned transport commit, and verified Inspector authentication using an eval token minted on the public domain.
+- **Step 3.** Codex implemented the shared commerce service, typed MCP and REST interfaces, a five-minute quote, stage timing, and guarded checkout. Vitest covers the rejection cases the user requested and verifies both transports use the same rules.

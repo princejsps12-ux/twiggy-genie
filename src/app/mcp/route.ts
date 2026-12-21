@@ -1,14 +1,13 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import { mcpTokens } from "@/db/schema";
 import { authenticateToken } from "@/server/accounts";
+import { registerCommerceTools } from "@/server/commerce/mcp";
 import { readBearer } from "@/server/credentials";
 import { json, safeRoute, sameOrigin } from "@/server/http";
 
 export const runtime = "nodejs";
 
-const handler = createMcpHandler(() => {
-  // Commerce tools are registered when their shared services are built in step 3.
-}, {
+const handler = createMcpHandler(registerCommerceTools, {
   serverInfo: { name: "twiggy-genie", version: "0.1.0" },
   maxSubscriptions: 0,
   telemetry: false,
