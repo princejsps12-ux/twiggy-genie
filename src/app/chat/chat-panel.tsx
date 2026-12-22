@@ -122,7 +122,9 @@ export default function ChatPanel() {
         </article>)}
       </div>
       <form className="chat-entry" onSubmit={submit}>
-        <label>Message<textarea value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1200} rows={2} required /></label>
+        <label>Message<textarea value={draft} onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+          maxLength={1200} rows={2} required /></label>
         <button disabled={busy || !draft.trim()} type="submit">Send</button>
       </form>
       {error && <p role="alert">{error}</p>}
