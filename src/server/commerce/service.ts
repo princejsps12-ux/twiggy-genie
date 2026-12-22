@@ -224,6 +224,18 @@ export async function addToCart(
   });
 }
 
+export async function clearCart(userId: string) {
+  return getDatabase().transaction(async (tx) => {
+    await lockCartOwner(tx, userId);
+    const cart = await activeCart(tx, userId, undefined, "update");
+    if (!cart) return cartView(tx);
+    await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    const [updated] = await tx.update(carts).set({ version: cart.version + 1, updatedAt: new Date() })
+      .where(eq(carts.id, cart.id)).returning();
+    return cartView(tx, updated);
+  });
+}
+
 async function buildQuote(tx: Transaction, cart: Cart | undefined, context: Context) {
   if (!cart) throw new CommerceError("EMPTY_CART", "Add at least one dish before checkout.");
   const lines = await cartRows(tx, cart.id, true);
