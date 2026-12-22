@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDatabase } from "@/db/client";
 import { carts, cartItems, checkoutConfirmations, cities, dishes, orderItems, orders, profiles, restaurants, users } from "@/db/schema";
@@ -330,6 +330,13 @@ async function readOrderItems(db: Reader, orderId: string) {
     dish_id: item.dishId, name: item.nameSnapshot, quantity: item.quantity,
     unit_price_paise: item.unitPricePaise, line_total_paise: item.quantity * item.unitPricePaise,
   }));
+}
+
+export async function recentOrderIds(userId: string, limit = 5) {
+  const rows = await getDatabase().select().from(orders).where(eq(orders.userId, userId))
+    .orderBy(desc(orders.placedAt)).limit(limit);
+  const now = new Date();
+  return rows.map((order) => ({ order_id: order.id, status: orderStatus(order, now) }));
 }
 
 export async function trackOrder(userId: string, input: z.infer<typeof contracts.orderInput>) {
