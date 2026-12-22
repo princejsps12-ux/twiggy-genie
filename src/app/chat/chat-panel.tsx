@@ -110,7 +110,13 @@ export default function ChatPanel() {
     <section className="panel conversation" aria-label="Genie conversation">
       <div className="heading">
         <h2>Conversation</h2>
-        <button className="quiet" disabled={busy} onClick={() => { setThreadId(null); setMessages([]); setError(""); }}>New chat</button>
+        <button className="quiet" disabled={busy} onClick={async () => {
+          setThreadId(null); setMessages([]); setError("");
+          try {
+            const response = await fetch("/api/cart", { method: "DELETE" });
+            if (response.ok) setCart(await response.json());
+          } catch { /* keep the visible cart if clearing fails */ }
+        }}>New chat</button>
       </div>
       {messages.length === 0 && <p>Ask for a dish or tell Genie what you feel like eating.</p>}
       <div className="chat-messages" aria-live="polite" ref={transcript}>

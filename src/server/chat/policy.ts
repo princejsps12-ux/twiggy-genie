@@ -230,8 +230,12 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
   const explicitRestaurant = namedRestaurants.length === 1 ? namedRestaurants[0][0] : undefined;
   const named = catalog.filter((row) =>
     (!explicitRestaurant || row.restaurantId === explicitRestaurant) && (mentions(message, row.dish.name) || mentions(message, row.dish.id)));
-  const matches = named.filter((row) => !row.restriction);
-  if (named.length && !matches.length) {
+  const eligible = named.filter((row) => !row.restriction);
+  // "Kadai Paneer" is inside "Kadai Paneer (Combo)": keep only the most specific dish name per restaurant.
+  const matches = eligible.filter((row) => !eligible.some((other) => other !== row && other.restaurantId === row.restaurantId
+    && normalized(other.dish.name).length > normalized(row.dish.name).length
+    && normalized(other.dish.name).includes(normalized(row.dish.name))));
+  if (named.length && !eligible.length) {
     turn.text(named[0].restriction === "ALLERGEN"
       ? "I can’t add that because it contains an allergen in your profile. I can look for an alternative."
       : "I can’t add that because it doesn’t meet your profile diet. I can look for an alternative.");
