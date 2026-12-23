@@ -16,7 +16,8 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "gemini:verify": "tsx scripts/verify-gemini.ts",
-    "check:secrets": "node scripts/check-secrets.mjs"
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "eval": "node scripts/eval.mjs"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.147",

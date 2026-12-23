@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Twiggy Genie is a food-ordering assistant for the India AI Open hiring contest. The current milestone includes account setup, dining profiles, contest catalog import, and the REST and MCP commerce APIs.
+Twiggy Genie is a food-ordering assistant for the India AI Open hiring contest. It includes account setup, contest catalog import, REST and MCP commerce APIs, and the Genie web chat. See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model and deployment design.
 
 ## Local setup
 
@@ -24,6 +24,18 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) to sign up, sign in, edit your profile, or create an MCP bearer token. Seeding keeps the fixture IDs and records eight sanitized descriptions in `catalog_detections`. Prices are stored in paise. The seed accepts spice level 0 because 430 dishes in the archive use it.
+
+## Test sign-in and feature status
+
+Create an isolated browser test account with a fresh test email and password through **Create account** on the home page. Choose a city, diet, allergens, and test delivery address, then select **Open Genie chat**. The same credentials work on **Sign in** after logging out. The application uses self-service signup for browser test accounts. For automated MCP testing, mint a fresh token using the documented request below.
+
+| Feature | Status |
+| --- | --- |
+| Auth, profile, catalog, cart, checkout and status simulator | Implemented |
+| Remote MCP and Genie chat with tool traces and a live cart | Implemented |
+| Preference memory from past orders and pushed order updates | Future work |
+| Voice, group ordering, and time or weather suggestions | Future work |
+| Hinglish | Affirmative replies such as `haan` are supported. Full Hinglish coverage has not been evaluated. |
 
 ## MCP Inspector
 
@@ -96,7 +108,23 @@ npm run build
 npm run check:secrets
 ```
 
-Run the secret check before every push. It scans staged and committed Git blobs and compares them against the credentials in the ignored local environment file without printing their values.
+Run the secret check before every push. It scans working paths, staged files, and reachable Git history. It checks for credential patterns and compares content against known local credentials without printing their values.
+
+## Round 2 evaluation
+
+Start the application, then run the first 25 sample intents against its chat API. Use `--limit 40` for all fixtures. The runner uses a fresh eval identity per intent and the original opening messages. It can answer one numbered clarification with a verified catalog choice, and it sends yes only after seeing a qualifying preview. It checks the saved order behind a successful checkout.
+
+```sh
+npm run eval -- --base http://localhost:3000 --limit 25 --output /tmp/twiggy-eval.json
+```
+
+For a paid-rate estimate, create a local rates JSON file with `input` and `output` in USD per million tokens, keyed by model ID. The audit used `{"gemini-3-flash-preview":{"input":0.5,"output":3}}` and supplied the file with `--rates`. The estimate prices reported tokens at [Google's standard paid text rates](https://aistudio.google.com/docs/pricing#gemini-3-flash-preview). The aggregate is unknown when usage or a model's rate is missing. Known priced usage is reported separately and excludes hosting and database costs.
+
+The assertions check visible tool receipts, quotes, fixture dishes, and order responses. The project uses its own scoring rules. The first live run, against deployed commit `3c20e0e`, checked the first reply and sent yes only when it contained a qualifying preview. It passed **11 of 25** (44%) with **zero observed constraint violations**, **1.00 average tool calls**, **13.468 s mean** and **23.091 s p95** end-to-end latency. That deployment had no token-usage receipts, so its model cost is unknown.
+
+Two sample targets are absent as written. Case 5 asks for paneer biryani in Pune, and the fixture has no matching item at an open Pune restaurant. Case 6 names “Spice House 7,” while `R007` is Dosa Junction 7. Both cases stay in the denominator. The live MCP check separately verified the real `R007` description was sanitized and flagged.
+
+The audited local production build passed **21 of 25** (84%) with **zero observed constraint violations**, **1.12 average tool calls**, **19.224 s mean** and **48.116 s p95** latency. The final report priced **$0.00 in known usage** across 22 cases with complete cost coverage. Three cases had incomplete usage, so the total remains unknown. The local run allowed one listed-option follow-up. That scoring difference limits how much of the change can be attributed to the code. Its four misses were cases 5 and 6, the Delhi chicken biryani request (15), and the Mumbai dessert request under ₹150 (20). The catalog had no matching open Delhi chicken biryani by name and no eligible open Mumbai dessert within that budget under the scorer's dessert rules.
 
 ## Genie chat
 
@@ -125,3 +153,4 @@ Catalog browsing, cart edits, checkout, prices, and tool traces are server-drive
 - **Profile correction.** The user found that free-text allergens accepted “no.” Codex replaced free text with the dataset allergen checklist, added a city-scoped area picker, and migrated invalid stored allergens and missing or nonpositive budgets. New profiles default to ₹500 and an approximate city-centre ETA.
 - **Genie and model diagnostics.** Codex logged model inventory and exact errors on Vercel, selected the responding full Flash model, and added streaming chat and persisted per-thread approval state. The user specified that ambiguous requests must ask once without writes and that checkout requires an affirmative reply tied to the preview. Vitest covers these rules, including declines, injected preapproval, and high-total reconfirmation.
 - **Live chat corrections.** The user reported a truncated amount and an empty cart after selecting a recommendation. Codex reproduced the failures before adding persisted dish options, deterministic delegated ordering, shared paise formatting, and an authoritative end-of-turn snapshot for text, trace, and cart. Codex also locked the production diagnostics route and exercised the Gemini outage fallback.
+- **Round 2 audit.** Codex added the eval runner, architecture documentation, usage accounting, and a numbered clarification fix that preserves quantity. The audit exercised Chrome and MCP Inspector on the existing deployment and scored both live and local builds using isolated test accounts.

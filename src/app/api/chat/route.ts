@@ -3,7 +3,7 @@ import { z } from "zod";
 import { readProfile } from "@/server/accounts";
 import { commerceRoute, invalidCommerceInput } from "@/server/commerce/rest";
 import { viewCart } from "@/server/commerce/service";
-import type { ChatEvent } from "@/server/chat/events";
+import type { ChatEvent, ModelUsage } from "@/server/chat/events";
 import { streamGenieAnswer } from "@/server/chat/model";
 import { runChatTurn, type ToolActivity } from "@/server/chat/policy";
 import { beginTurn, chatHistory, finishTurn, storePending } from "@/server/chat/storage";
@@ -42,13 +42,14 @@ export function POST(request: NextRequest) {
         let answer = "";
         let model: string | undefined;
         const tools: ToolActivity[] = [];
+        const usage = { complete: true, steps: [] as ModelUsage[] };
         let selection = turn.selection;
         const text = (delta: string) => { answer += delta; emit({ type: "text", delta }); };
         const activity = (item: ToolActivity) => { tools.push(item); emit({ type: "tool", activity: item }); };
         emit({ type: "thread", id: turn.threadId });
         try {
           await runChatTurn({
-            userId, message, pending: turn.pending, selection,
+            userId, profileDiet: profile.diet, message, pending: turn.pending, selection,
             setSelection: (value) => { selection = value; },
             setPending: (pending) => storePending(turn, pending),
             text, activity, cart: (cart) => emit({ type: "cart", cart }),
@@ -56,6 +57,10 @@ export function POST(request: NextRequest) {
               model = await streamGenieAnswer({
                 userId, profile, message, history: turn.history, text, activity,
                 offer: (choices) => { selection = { choices, source: "browse", quantity: 1 }; },
+                recordUsage: (step) => {
+                  if (step) usage.steps.push(step);
+                  else usage.complete = false;
+                },
               });
             },
           });
@@ -65,7 +70,7 @@ export function POST(request: NextRequest) {
         } finally {
           try {
             await finishTurn(turn, { text: answer, tools, model, selection });
-            emit({ type: "done", model, text: answer, tools, cart: await viewCart(userId, {}) });
+            emit({ type: "done", model, text: answer, tools, cart: await viewCart(userId, {}), usage });
           } catch (error) {
             console.error("genie.transcript_failed", { code: (error as { code?: string }).code ?? "internal" });
           }

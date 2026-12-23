@@ -5,10 +5,14 @@ import { parseEnv } from "node:util";
 
 const git = (...args) => execFileSync("git", args, { maxBuffer: 32 * 1024 * 1024 });
 const local = existsSync(".env.local") ? parseEnv(readFileSync(".env.local", "utf8")) : {};
-const privateValues = [local.DATABASE_URL, local.GEMINI_API_KEY].filter(Boolean);
+const privateValues = [local.DATABASE_URL, local.GEMINI_API_KEY, local.MODEL_DIAGNOSTICS_TOKEN].filter(Boolean);
 if (local.DATABASE_URL) {
-  const password = new URL(local.DATABASE_URL).password;
-  if (password) privateValues.push(decodeURIComponent(password));
+  try {
+    const password = new URL(local.DATABASE_URL).password;
+    if (password) privateValues.push(decodeURIComponent(password));
+  } catch {
+    console.warn("DATABASE_URL could not be parsed. The scanner still checks its exact value.");
+  }
 }
 
 const credentialPatterns = [
@@ -41,6 +45,11 @@ function scanEntries(entries) {
 }
 
 scanEntries(git("ls-files", "--stage", "-z"));
+const workingPaths = new Set(git("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+  .toString().split("\0").filter(Boolean));
+for (const path of workingPaths) {
+  if (existsSync(path) && containsCredential(readFileSync(path, "utf8"))) flaggedPaths.add(path);
+}
 const commits = git("rev-list", "--all").toString().trim().split(/\s+/).filter(Boolean);
 for (const commit of commits) {
   scanEntries(git("ls-tree", "-r", "-z", commit));
@@ -53,5 +62,5 @@ if (flaggedPaths.size) {
   console.error("Potential secret or private env file detected in Git:", [...flaggedPaths]);
   process.exitCode = 1;
 } else {
-  console.log(`Secret check passed for ${seen.size} indexed or committed blobs.`);
+  console.log(`Secret check passed for ${seen.size} indexed or committed blobs and ${workingPaths.size} working paths.`);
 }

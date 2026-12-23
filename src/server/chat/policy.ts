@@ -10,6 +10,7 @@ export type ChatCart = z.infer<typeof cartOutput>;
 export type ToolActivity = { tool: string; detail: string };
 export type ChatTurn = {
   userId: string;
+  profileDiet: string;
   message: string;
   pending: PendingCheckout | null;
   selection: DishSelection | null;
@@ -172,6 +173,10 @@ async function chooseOfferedDish(turn: ChatTurn, message: string) {
   const numeric = message.match(/^(?:option\s+|#)?(\d{1,2})(?:\s+please)?[.!]?$/i)?.[1];
   const pick = normalized(message.replace(/^\s*(?:i(?:'ll| will) take|pick|choose)\s+/i, "").replace(/\s+please[.!]?$/i, ""));
   const direct = selection.choices.filter((choice) => pick === normalized(choice.name) || pick === normalized(choice.id));
+  if (!numeric && direct.length > 1) {
+    turn.text("Which option number or dish ID should I add?");
+    return true;
+  }
   let choice: DishChoice | undefined = numeric && selection.source === "browse" ? selection.choices[Number(numeric) - 1] : direct[0];
   if (!choice && selection.source === "order" && selection.filters && /^[\p{L}\p{N} ()-]{3,80}$/u.test(message)) {
     const search = await commerce.searchRestaurants(turn.userId, { ...selection.filters, query: message });
@@ -190,18 +195,22 @@ async function chooseOfferedDish(turn: ChatTurn, message: string) {
 }
 
 async function handleDiscovery(turn: ChatTurn, message: string) {
-  const browse = /^(?:please )?(?:show|browse|list|find)\b|^what (?:are|options)\b/i.test(message)
+  const { filters, maxPrice, totalSpecified } = searchPreferences(message);
+  const explicitBrowse = /^(?:please )?(?:show|browse|list|find)\b|^what (?:are|options)\b/i.test(message)
     && /\b(?:options|dishes|spicy|vegetarian|veg|jain|restaurants|food)\b/i.test(message);
   const order = /^(?:please )?(?:order|add|get me)\b/i.test(message) && /\b(?:something|anything)\b/i.test(message);
+  const broadMeal = /\b(?:food|lunch|dinner|meal)\b/i.test(message)
+    && (/\bjain\b/i.test(message) ? turn.profileDiet === "jain" : filters.veg === true);
+  const browse = explicitBrowse || (!order && (broadMeal || (filters.cuisine !== undefined && /\b(?:food|desserts?|cuisine)\b/i.test(message))));
   if (!browse && !order) return false;
-  const { filters, maxPrice, totalSpecified } = searchPreferences(message);
   if (order && !Object.values(filters).some((value) => value !== undefined)) return false;
+  if (!filters.cuisine && broadMeal && /\blight\b/i.test(message)) filters.cuisine = "Healthy";
   const search = await commerce.searchRestaurants(turn.userId, filters);
   const choices = searchableChoices(search).slice(0, 5);
   turn.activity({ tool: "search_restaurants", detail: `${choices.length} eligible choices` });
   if (!choices.length) {
     turn.setSelection(null);
-    turn.text("I couldn’t find a matching dish at an open restaurant. Which search preference would you like to change?");
+    turn.text("I couldn’t find a matching dish at an open restaurant that meets your saved diet and allergens. Would you like me to look for an alternative?");
     return true;
   }
   const selection: DishSelection = { source: "browse", choices, quantity: 1, maxTotal: totalSpecified ? maxPrice : undefined };
@@ -228,22 +237,50 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
     return true;
   }
   const explicitRestaurant = namedRestaurants.length === 1 ? namedRestaurants[0][0] : undefined;
-  const matches = catalog.filter((row) =>
-    (!explicitRestaurant || row.restaurantId === explicitRestaurant) && (mentions(message, row.dish.name) || mentions(message, row.dish.id)));
-  if (namedRestaurants.length > 1 || matches.length > 1) {
-    const choices = [...new Set(matches.map((row) => row.restaurantName))].slice(0, 3);
-    turn.text(choices.length > 1 ? `Which restaurant would you like: ${choices.join(", ")}?` : "Which specific dish would you like me to add?");
+  const nearby = catalog.filter((row) => !explicitRestaurant || row.restaurantId === explicitRestaurant);
+  const ids = nearby.filter((row) => mentions(message, row.dish.id));
+  const exact = nearby.filter((row) => mentions(message, row.dish.name));
+  const requested = normalized(message.replace(/^(?:please\s+)?(?:order|add|get me|i want)\s+/i, "")
+    .replace(/\s+(?:for|from|under|please)\b.*$/i, "")).trim();
+  const matches = ids.length ? ids : exact.length ? exact : nearby.filter((row) =>
+    mentions(message, row.dish.name.replace(/\s+\([^)]+\)$/, ""))
+    || (requested.includes(" ") && normalized(row.dish.name.replace(/\s+\([^)]+\)$/, "")).trim().endsWith(` ${requested}`)));
+  const eligible = matches.filter((row) => row.isOpen && !row.restriction);
+  if (matches.length && !eligible.length) {
+    if (matches.every((row) => row.restriction === "ALLERGEN")) {
+      turn.text("The matching dishes contain an allergen in your profile. Would you like an allergen-free alternative?");
+    } else if (matches.every((row) => !row.isOpen)) {
+      turn.text("The matching restaurants are closed. Would you like an option from an open restaurant?");
+    } else {
+      turn.text("No matching dish is available that meets your saved diet and allergens. Would you like an alternative?");
+    }
     return true;
   }
-  const [match] = matches;
+  if (namedRestaurants.length > 1 || eligible.length > 1) {
+    const venueNames = [...new Set(eligible.map((row) => row.restaurantName))].slice(0, 3);
+    const choices = eligible.slice(0, 5).map(({ dish, restaurantName }) => ({
+      id: dish.id, name: dish.name, restaurant: restaurantName, pricePaise: dish.pricePaise,
+    }));
+    if (eligible.length) {
+      const quantity = quantityFrom(message, eligible[0].dish.name.replace(/\s+\([^)]+\)$/, ""));
+      if (quantity < 1 || quantity > 100) {
+        turn.text("Please choose a quantity from 1 to 100.");
+        return true;
+      }
+      turn.setSelection({ source: "browse", choices, quantity, maxTotal: searchPreferences(message).maxPrice });
+    }
+    const question = venueNames.length > 1 ? `Which restaurant would you like: ${venueNames.join(", ")}?` : "Which specific dish would you like me to add?";
+    turn.text(choices.length ? `${describeChoices(choices)}\n${question}` : question);
+    return true;
+  }
+  const [match] = eligible;
   if (!match) return false;
   const quantity = quantityFrom(message, match.dish.name);
   if (quantity > 100 || quantity < 1) {
     turn.text("Please choose a quantity from 1 to 100.");
     return true;
   }
-  const cap = message.match(/\b(?:under|up to|within)\s*(?:₹|rs\.?\s*)?(\d{1,6})/i);
-  const maxTotal = cap ? Number(cap[1]) : undefined;
+  const { maxPrice: maxTotal } = searchPreferences(message);
   const current = await commerce.viewCart(turn.userId, {});
   const prior = current.items.find((item) => item.dish_id === match.dish.id)?.line_total_paise ?? 0;
   if (maxTotal !== undefined && current.total_paise - prior + match.dish.pricePaise * quantity > maxTotal * 100) {

@@ -95,6 +95,16 @@ describe("Genie server-side approval and ambiguity rules", () => {
     expect(reply.tools).toEqual([]);
   });
 
+  it("carries the requested quantity across a numbered clarification", async () => {
+    const { token } = await guest();
+    const first = await send(token, "Paneer Dosa for two");
+    expect(first.text).toContain("2. Paneer Dosa");
+    expect(first.tools).toEqual([]);
+    const picked = await send(token, "2", first.thread);
+    expect(picked.text).toContain("2 × Paneer Dosa");
+    expect(picked.tools).toEqual(["add_to_cart", "preview_order"]);
+  });
+
   it("resolves a quantity edit against one current line and atomically swaps for an eligible milder dish", async () => {
     const user = await guest();
     const first = await send(user.token, "add Paneer Dosa from Kitchen One");

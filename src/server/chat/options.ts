@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { formatPaise } from "@/lib/money";
 import type { searchInput, searchOutput } from "@/server/commerce/contracts";
+import { cuisineNames } from "@/server/catalog";
 
 export type SearchFilters = z.infer<typeof searchInput>;
 type SearchResult = z.infer<typeof searchOutput>;
@@ -32,7 +33,9 @@ export function searchPreferences(message: string) {
   const eta = message.match(/\b(?:within|in|under)\s+(\d{1,3})\s*(?:minutes?|mins?)\b/i);
   const maxPrice = budget ? Math.max(0, (Number(budget[2]) * 100 + Number((budget[3] ?? "").padEnd(2, "0")) - (budget[1].toLowerCase() === "under" ? 1 : 0)) / 100) : undefined;
   const spicy = /\bspicy\b/i.test(message) && !/\b(?:less|not|mildly) spicy\b/i.test(message);
+  const cuisine = cuisineNames.find((name) => normalized(message).includes(normalized(name)));
   const filters: SearchFilters = {
+    cuisine: cuisine ?? (/\bdessert\b/i.test(message) ? "Desserts" : undefined),
     max_price: maxPrice,
     max_eta_minutes: eta ? Number(eta[1]) : undefined,
     min_spice_level: spicy ? 3 : undefined,

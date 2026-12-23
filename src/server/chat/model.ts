@@ -8,6 +8,7 @@ import { safeModelError } from "@/server/gemini";
 import { rupeesFromPaise } from "@/lib/money";
 import { describeChoices, searchableChoices, searchPreferences, type DishChoice } from "./options";
 import type { ToolActivity } from "./policy";
+import type { ModelUsage } from "./events";
 
 const readTools = ["search_restaurants", "get_menu", "view_cart", "track_order"] as const;
 
@@ -95,6 +96,7 @@ export async function streamGenieAnswer(input: {
   text: (delta: string) => void;
   activity: (activity: ToolActivity) => void;
   offer?: (choices: DishChoice[]) => void;
+  recordUsage?: (usage: ModelUsage | null) => void;
 }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -140,7 +142,11 @@ export async function streamGenieAnswer(input: {
         onError: ({ error }) => console.warn("genie.model_error", { model, ...safeModelError(error, apiKey) }),
       });
       for await (const event of result.stream) {
-        if (event.type === "finish-step") remainingSteps--;
+        if (event.type === "finish-step") {
+          remainingSteps--;
+          const { inputTokens, outputTokens } = event.usage ?? {};
+          input.recordUsage?.(inputTokens == null || outputTokens == null ? null : { model, inputTokens, outputTokens });
+        }
         if (event.type === "finish" && event.finishReason === "length") stoppedAtLimit = true;
         if (event.type === "error") throw event.error;
         if (event.type === "abort") throw new Error("Gemini stream timed out.");
@@ -155,6 +161,7 @@ export async function streamGenieAnswer(input: {
       }
       console.warn("genie.model_error", { model, status: null, message: stoppedAtLimit ? "Reply stopped at the output limit." : "No text returned." });
     } catch (error) {
+      input.recordUsage?.(null);
       console.warn("genie.model_failed", { model, ...safeModelError(error, apiKey) });
     }
   }
