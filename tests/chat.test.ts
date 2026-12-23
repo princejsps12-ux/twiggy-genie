@@ -232,3 +232,34 @@ describe("production chat regressions", () => {
     ]), cart: { total_paise: 54_400 } });
   });
 });
+
+describe("merged dish matching", () => {
+  beforeAll(async () => {
+    await database.insert(db.restaurants).values({ ...restaurant, id: "R901", name: "Combo House", rating: 1 });
+    const base = { ...dish, restaurantId: "R901", pricePaise: 10_000, spiceLevel: 1, rating: 1 };
+    await database.insert(db.dishes).values([
+      { ...base, id: "D9001", name: "Veg Thali" },
+      { ...base, id: "D9002", name: "Veg Thali (Combo)" },
+      { ...base, id: "D9003", name: "Masala Idli" },
+      { ...base, id: "D9004", name: "Masala Idli (Combo)", allergens: ["peanut"] },
+      { ...base, id: "D9005", name: "Lemon Rice (Regular)" },
+    ]);
+  });
+
+  it.each([
+    ["add 2 Veg Thali Combo from Combo House", "D9002", 2],
+    ["add 2 Veg Thali from Combo House", "D9001", 2],
+    ["add 3 Lemon Rice from Combo House", "D9005", 3],
+  ])("%s", async (message, id, quantity) => {
+    const user = await guest();
+    await send(user.token, message);
+    expect((await viewCart(user.id, {})).items).toMatchObject([{ dish_id: id, quantity }]);
+  });
+
+  it("does not substitute for a restricted combo", async () => {
+    const user = await guest();
+    const reply = await send(user.token, "add Masala Idli Combo from Combo House");
+    expect(reply.text).toContain("allergen");
+    expect((await viewCart(user.id, {})).items).toEqual([]);
+  });
+});

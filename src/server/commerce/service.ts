@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDatabase } from "@/db/client";
 import { carts, cartItems, checkoutConfirmations, cities, dishes, orderItems, orders, profiles, restaurants, users } from "@/db/schema";
@@ -224,6 +224,18 @@ export async function addToCart(
   });
 }
 
+export async function clearCart(userId: string) {
+  return getDatabase().transaction(async (tx) => {
+    await lockCartOwner(tx, userId);
+    const cart = await activeCart(tx, userId, undefined, "update");
+    if (!cart) return cartView(tx);
+    await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    const [updated] = await tx.update(carts).set({ version: cart.version + 1, updatedAt: new Date() })
+      .where(eq(carts.id, cart.id)).returning();
+    return cartView(tx, updated);
+  });
+}
+
 async function buildQuote(tx: Transaction, cart: Cart | undefined, context: Context) {
   if (!cart) throw new CommerceError("EMPTY_CART", "Add at least one dish before checkout.");
   const lines = await cartRows(tx, cart.id, true);
@@ -330,6 +342,13 @@ async function readOrderItems(db: Reader, orderId: string) {
     dish_id: item.dishId, name: item.nameSnapshot, quantity: item.quantity,
     unit_price_paise: item.unitPricePaise, line_total_paise: item.quantity * item.unitPricePaise,
   }));
+}
+
+export async function recentOrderIds(userId: string, limit = 5) {
+  const rows = await getDatabase().select().from(orders).where(eq(orders.userId, userId))
+    .orderBy(desc(orders.placedAt)).limit(limit);
+  const now = new Date();
+  return rows.map((order) => ({ order_id: order.id, status: orderStatus(order, now) }));
 }
 
 export async function trackOrder(userId: string, input: z.infer<typeof contracts.orderInput>) {

@@ -110,7 +110,13 @@ export default function ChatPanel() {
     <section className="panel conversation" aria-label="Genie conversation">
       <div className="heading">
         <h2>Conversation</h2>
-        <button className="quiet" disabled={busy} onClick={() => { setThreadId(null); setMessages([]); setError(""); }}>New chat</button>
+        <button className="quiet" disabled={busy} onClick={async () => {
+          setThreadId(null); setMessages([]); setError("");
+          try {
+            const response = await fetch("/api/cart", { method: "DELETE" });
+            if (response.ok) setCart(await response.json());
+          } catch { /* keep the visible cart if clearing fails */ }
+        }}>New chat</button>
       </div>
       {messages.length === 0 && <p>Ask for a dish or tell Genie what you feel like eating.</p>}
       <div className="chat-messages" aria-live="polite" ref={transcript}>
@@ -122,7 +128,9 @@ export default function ChatPanel() {
         </article>)}
       </div>
       <form className="chat-entry" onSubmit={submit}>
-        <label>Message<textarea value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={1200} rows={2} required /></label>
+        <label>Message<textarea value={draft} onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }}
+          maxLength={1200} rows={2} required /></label>
         <button disabled={busy || !draft.trim()} type="submit">Send</button>
       </form>
       {error && <p role="alert">{error}</p>}

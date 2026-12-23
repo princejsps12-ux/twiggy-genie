@@ -240,9 +240,14 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
   const nearby = catalog.filter((row) => !explicitRestaurant || row.restaurantId === explicitRestaurant);
   const ids = nearby.filter((row) => mentions(message, row.dish.id));
   const exact = nearby.filter((row) => mentions(message, row.dish.name));
+  // "Kadai Paneer" is inside "Kadai Paneer (Combo)": keep only the most specific name per restaurant.
+  // This runs before eligibility, so a restricted dish is never swapped for a shorter-named one.
+  const specific = exact.filter((row) => !exact.some((other) => other.restaurantId === row.restaurantId
+    && normalized(other.dish.name) !== normalized(row.dish.name)
+    && normalized(other.dish.name).includes(normalized(row.dish.name))));
   const requested = normalized(message.replace(/^(?:please\s+)?(?:order|add|get me|i want)\s+/i, "")
     .replace(/\s+(?:for|from|under|please)\b.*$/i, "")).trim();
-  const matches = ids.length ? ids : exact.length ? exact : nearby.filter((row) =>
+  const matches = ids.length ? ids : specific.length ? specific : nearby.filter((row) =>
     mentions(message, row.dish.name.replace(/\s+\([^)]+\)$/, ""))
     || (requested.includes(" ") && normalized(row.dish.name.replace(/\s+\([^)]+\)$/, "")).trim().endsWith(` ${requested}`)));
   const eligible = matches.filter((row) => row.isOpen && !row.restriction);
@@ -275,7 +280,8 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
   }
   const [match] = eligible;
   if (!match) return false;
-  const quantity = quantityFrom(message, match.dish.name);
+  const quantity = quantityFrom(message, mentions(message, match.dish.name)
+    ? match.dish.name : match.dish.name.replace(/\s+\([^)]+\)$/, ""));
   if (quantity > 100 || quantity < 1) {
     turn.text("Please choose a quantity from 1 to 100.");
     return true;
@@ -311,6 +317,33 @@ export async function runChatTurn(turn: ChatTurn) {
       turn.cart(await commerce.viewCart(turn.userId, {}));
       turn.text(`Order ${order.order_id} is ${order.status.toLowerCase()}.`);
       return;
+    }
+
+    const wantsTrack = /^(?:track|where(?:'s| is)|status of)\b.*\border\b/i.test(message);
+    const wantsCancel = /^cancel\b.*\border\b/i.test(message);
+    if (!orderId && (wantsTrack || wantsCancel)) {
+      const recent = await commerce.recentOrderIds(turn.userId);
+      if (!recent.length) return turn.text("You have no orders yet.");
+      if (wantsTrack) {
+        const order = await commerce.trackOrder(turn.userId, { order_id: recent[0].order_id });
+        turn.activity({ tool: "track_order", detail: order.status });
+        return turn.text(`Order ${order.order_id} (${formatPaise(order.total_paise)}) is ${order.status.toLowerCase().replaceAll("_", " ")}.`);
+      }
+      const open = recent.filter((order) => order.status !== "CANCELLED" && order.status !== "DELIVERED");
+      if (open.length !== 1) {
+        return turn.text(open.length
+          ? `You have ${open.length} open orders. Say “cancel” with the order ID: ${open.map((order) => order.order_id).join(", ")}.`
+          : "You have no open order to cancel.");
+      }
+      const order = await commerce.cancelOrder(turn.userId, { order_id: open[0].order_id });
+      turn.activity({ tool: "cancel_order", detail: order.status });
+      turn.cart(await commerce.viewCart(turn.userId, {}));
+      return turn.text(`Order ${order.order_id} is ${order.status.toLowerCase()}.`);
+    }
+    if (orderId && wantsTrack) {
+      const order = await commerce.trackOrder(turn.userId, { order_id: orderId });
+      turn.activity({ tool: "track_order", detail: order.status });
+      return turn.text(`Order ${order.order_id} (${formatPaise(order.total_paise)}) is ${order.status.toLowerCase().replaceAll("_", " ")}.`);
     }
 
     if (/^(?:show |preview |checkout(?: my)? |review )(?:my |the )?cart\b|^checkout[.!]?$/i.test(message)) {

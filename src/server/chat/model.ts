@@ -128,8 +128,9 @@ export async function streamGenieAnswer(input: {
   ];
   const exitReply = () => verifiedReply(lastSearch(), lastMenu(), input.message, input.profile.allergens, input.offer);
   let remainingSteps = 4;
+  const deadline = Date.now() + 22_000;
   for (const model of models) {
-    if (remainingSteps <= 0) break;
+    if (remainingSteps <= 0 || deadline - Date.now() < 2_000) break;
     let answer = "";
     let stoppedAtLimit = false;
     try {
@@ -138,7 +139,7 @@ export async function streamGenieAnswer(input: {
         model: google(model), system: instructions, messages, tools,
         activeTools: [...readTools], stopWhen: isStepCount(stepLimit), maxOutputTokens: 600,
         prepareStep: ({ stepNumber }) => stepNumber >= stepLimit - 1 ? { toolChoice: "none", activeTools: [] } : {},
-        maxRetries: 1, abortSignal: AbortSignal.timeout(16_000),
+        maxRetries: 1, abortSignal: AbortSignal.timeout(Math.min(16_000, deadline - Date.now())),
         onError: ({ error }) => console.warn("genie.model_error", { model, ...safeModelError(error, apiKey) }),
       });
       for await (const event of result.stream) {
@@ -156,7 +157,7 @@ export async function streamGenieAnswer(input: {
       }
       if (answer.trim() && !stoppedAtLimit) {
         console.info("genie.model_answered", { model });
-        input.text(exitReply() ?? answer);
+        input.text(exitReply() ?? answer.replace(/\*\*/g, ""));
         return model;
       }
       console.warn("genie.model_error", { model, status: null, message: stoppedAtLimit ? "Reply stopped at the output limit." : "No text returned." });
