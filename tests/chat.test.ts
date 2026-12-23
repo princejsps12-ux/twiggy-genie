@@ -302,3 +302,28 @@ it("leaves qualified find requests to the model without a cart write", async () 
   expect(streamGenieAnswer).toHaveBeenCalled();
   expect((await viewCart(user.id, {})).items).toEqual([]);
 });
+
+describe("dishes missing from the city catalog", () => {
+  it.each([
+    ["order 10 paneer biryanis for the office", "paneer biryani"],
+    ["chicken biryani for two", "chicken biryani"],
+  ])("answers %s without the model or a cart write", async (message, name) => {
+    const user = await guest();
+    vi.mocked(streamGenieAnswer).mockClear();
+    const reply = await send(user.token, message);
+    expect(reply.text).toContain(`couldn’t find ${name} on any menu`);
+    expect(reply.tools).toEqual(["search_restaurants"]);
+    expect(streamGenieAnswer).not.toHaveBeenCalled();
+    expect((await viewCart(user.id, {})).items).toEqual([]);
+    await send(user.token, "yes", reply.thread);
+    expect(await orderCount(user.id)).toBe(0);
+  });
+
+  it.each(["order a spicy curry for two", "something with rice for two, please"])(
+    "leaves the vaguer request %s to the model", async (message) => {
+      const user = await guest();
+      vi.mocked(streamGenieAnswer).mockClear();
+      await send(user.token, message);
+      expect(streamGenieAnswer).toHaveBeenCalled();
+    });
+});

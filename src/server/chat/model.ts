@@ -139,7 +139,8 @@ export async function streamGenieAnswer(input: {
         model: google(model), system: instructions, messages, tools,
         activeTools: [...readTools], stopWhen: isStepCount(stepLimit), maxOutputTokens: 600,
         prepareStep: ({ stepNumber }) => stepNumber >= stepLimit - 1 ? { toolChoice: "none", activeTools: [] } : {},
-        maxRetries: 1, abortSignal: AbortSignal.timeout(Math.min(16_000, deadline - Date.now())),
+        // The next model is the retry. SDK backoff would spend the turn deadline.
+        maxRetries: 0, abortSignal: AbortSignal.timeout(Math.min(16_000, deadline - Date.now())),
         onError: ({ error }) => console.warn("genie.model_error", { model, ...safeModelError(error, apiKey) }),
       });
       for await (const event of result.stream) {

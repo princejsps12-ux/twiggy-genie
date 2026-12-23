@@ -25,6 +25,9 @@ export type ChatTurn = {
 const quantityWords: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const affirmative = /^(?:yes|haan|han|हाँ|confirm|place it)[.!！]?$/iu;
 const declined = /^(?:no|nahi|nahin|नहीं|wait|hold on|not now|don't|do not|cancel)[.!！]?$/iu;
+// A bare dish request such as "order 10 paneer biryanis for the office". Anything with extra wording stays with the model.
+const plainDishRequest = /^(?:please\s+)?(?:(?:order|add|get me|i want)\s+)?(?:(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s+)?((?:[a-z]+\s+){0,3}?(?:biryani|dosa|idli|vada|noodles|rice|curry|manchurian|pizza|burger|pasta)s?)(?:\s+for\s+(?:the office|\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten))?(?:\s+please)?[.!]?$/i;
+const vagueDishWords = /\b(?:a|an|some|any|something|anything|my|the|that|this|more|another|light|mild|spicy|less|not|non|veg|vegetarian|jain|cheap|good|best)\b/i;
 const quantityEdit = /^make\s+(?:it|that)\s+(\d{1,3}|zero|one|two|three|four|five|six|seven|eight|nine|ten)[.!]?$/i;
 
 function mentions(message: string, target: string) {
@@ -271,6 +274,19 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
   const matches = ids.length ? ids : specific.length ? specific : nearby.filter((row) =>
     mentions(message, row.dish.name.replace(/\s+\([^)]+\)$/, ""))
     || (requested.includes(" ") && normalized(row.dish.name.replace(/\s+\([^)]+\)$/, "")).trim().endsWith(` ${requested}`)));
+  if (!matches.length && !from) {
+    // Say a plainly named dish is missing without waiting on the model. Allergen and diet rows stay in the catalog here.
+    const dishName = message.match(plainDishRequest)?.[1];
+    if (dishName && !vagueDishWords.test(dishName) && !/\b(?:chinese|indian|street|healthy|seafood|dessert)\b/i.test(dishName)) {
+      const words = normalized(dishName).trim().split(" ").map((word) => word.replace(/(?<=dosa|idli|vada|pizza|burger|pasta)s$/, ""));
+      if (!catalog.some((row) => words.every((word) => normalized(row.dish.name).includes(` ${word} `)))) {
+        turn.setSelection(null);
+        turn.activity({ tool: "search_restaurants", detail: "No dish by that name in your city" });
+        turn.text(`I couldn’t find ${words.join(" ")} on any menu in your city, so I haven’t changed your cart. Which other dish would you like?`);
+        return true;
+      }
+    }
+  }
   const eligible = matches.filter((row) => row.isOpen && !row.restriction);
   if (matches.length && !eligible.length) {
     if (matches.every((row) => row.restriction === "ALLERGEN")) {

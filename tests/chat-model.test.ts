@@ -2,14 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { searchRestaurants } from "@/server/commerce/service";
 import { streamGenieAnswer } from "@/server/chat/model";
 
-const modelBehavior = vi.hoisted(() => ({ cutoff: false, missingPreview: false, attempts: [] as string[] }));
+const modelBehavior = vi.hoisted(() => ({ cutoff: false, missingPreview: false, attempts: [] as string[], options: [] as { maxRetries?: number; abortSignal?: AbortSignal }[] }));
 
 vi.mock("@ai-sdk/google", () => ({ createGoogleGenerativeAI: () => (model: string) => model }));
 vi.mock("@/server/commerce/service", () => ({ searchRestaurants: vi.fn() }));
 vi.mock("ai", () => ({
   tool: (definition: unknown) => definition,
   isStepCount: (count: number) => count,
-  streamText: ({ model, tools }: { model: string; tools: { search_restaurants: { execute: (input: object) => Promise<unknown> } } }) => ({
+  streamText: ({ model, tools, ...options }: { maxRetries?: number; abortSignal?: AbortSignal; model: string; tools: { search_restaurants: { execute: (input: object) => Promise<unknown> } } }) => (modelBehavior.options.push(options), {
     stream: (async function* () {
       modelBehavior.attempts.push(model);
       if (modelBehavior.missingPreview && model === "gemini-3-flash-preview") {
@@ -33,6 +33,7 @@ afterEach(() => {
   modelBehavior.cutoff = false;
   modelBehavior.missingPreview = false;
   modelBehavior.attempts.length = 0;
+  modelBehavior.options.length = 0;
 });
 
 it("keeps spoken price, spice and ETA limits and renders catalog values instead of invented model facts", async () => {
@@ -110,4 +111,8 @@ it("tries the next full Flash when the configured preview returns 404", async ()
   })).resolves.toBe("gemini-3.8-flash");
   expect(modelBehavior.attempts).toEqual(["gemini-3-flash-preview", "gemini-3.8-flash"]);
   expect(text).toHaveBeenCalledWith(expect.stringContaining("no eligible"));
+  for (const options of modelBehavior.options) {
+    expect(options.maxRetries).toBe(0);
+    expect(options.abortSignal).toBeInstanceOf(AbortSignal);
+  }
 });
