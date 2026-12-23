@@ -170,7 +170,7 @@ async function addChoice(turn: ChatTurn, choice: DishChoice, selection: DishSele
 async function chooseOfferedDish(turn: ChatTurn, message: string) {
   const selection = turn.selection;
   if (!selection) return false;
-  const numeric = message.match(/^(?:option\s+|#)?(\d{1,2})(?:\s+please)?[.!]?$/i)?.[1];
+    const numeric = message.match(/^(?:(?:(?:please\s+)?(?:add|pick|choose)\s+)?(?:option\s+|#))?(\d{1,2})(?:\s+please)?[.!]?$/i)?.[1];
   const pick = normalized(message.replace(/^\s*(?:i(?:'ll| will) take|pick|choose)\s+/i, "").replace(/\s+please[.!]?$/i, ""));
   const direct = selection.choices.filter((choice) => pick === normalized(choice.name) || pick === normalized(choice.id));
   if (!numeric && direct.length > 1) {
@@ -226,6 +226,27 @@ Which option would you like me to add?`);
   return true;
 }
 
+async function handleDishSearch(turn: ChatTurn, message: string) {
+  const request = message.match(/^(?:please\s+)?(?:find|search for)\s+(.+?)[.!?]*$/i)?.[1];
+  if (!request || /\b(?:from|without|with|near|in)\b/i.test(request)) return false;
+  const query = request
+    .replace(/\s+(?:under|up to|within|max(?:imum)?(?: budget)?(?: of)?)\s*(?:₹|rs\.?\s*)?\d+(?:\.\d+)?(?:\s*(?:minutes?|mins?))?/gi, "")
+    .replace(/\s+please$/i, "").trim();
+  if (!query) return false;
+  const { filters, maxPrice, totalSpecified } = searchPreferences(message);
+  // A dish name such as "Chicken Biryani" must not also narrow the search by cuisine.
+  const search = await commerce.searchRestaurants(turn.userId, { ...filters, cuisine: undefined, query });
+  const choices = searchableChoices(search)
+    .filter((choice) => normalized(choice.name).includes(normalized(query))).slice(0, 5);
+  turn.activity({ tool: "search_restaurants", detail: `${choices.length} eligible choices` });
+  if (!choices.length) {
+    turn.text("I found no eligible dish by that name at an open restaurant. Try another name or budget.");
+    return true;
+  }
+  turn.setSelection({ source: "browse", choices, quantity: 1, maxTotal: totalSpecified ? maxPrice : undefined });
+  turn.text(`Here are matching dishes:\n${describeChoices(choices)}\nWhich option would you like me to add?`);
+  return true;
+}
 async function addRequestedDish(turn: ChatTurn, message: string) {
   const catalog = await commerce.chatCatalog(turn.userId);
   const restaurants = new Map(catalog.map((row) => [row.restaurantId, row.restaurantName]));
@@ -358,6 +379,7 @@ export async function runChatTurn(turn: ChatTurn) {
       return turn.text("What cuisine would you like?");
     }
     if (await handleDiscovery(turn, message)) return;
+    if (await handleDishSearch(turn, message)) return;
     if (await chooseOfferedDish(turn, message)) return;
     if (/\b(?:order|add|get me|please|for (?:one|two|three|\d+))\b/i.test(message) && await addRequestedDish(turn, message)) return;
     if (/^order from\b/i.test(message)) return turn.text("Which specific restaurant and dish should I look for?");

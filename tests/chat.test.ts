@@ -263,3 +263,42 @@ describe("merged dish matching", () => {
     expect((await viewCart(user.id, {})).items).toEqual([]);
   });
 });
+describe("natural search and option phrases", () => {
+  it("finds a dish without the model or a cart write", async () => {
+    const user = await guest();
+    vi.mocked(streamGenieAnswer).mockClear();
+    const reply = await send(user.token, "Find Kadai Paneer");
+    expect(reply.text).toContain("Kadai Paneer");
+    expect(reply.tools).toEqual(["search_restaurants"]);
+    expect(streamGenieAnswer).not.toHaveBeenCalled();
+    expect((await viewCart(user.id, {})).items).toEqual([]);
+    await send(user.token, "yes", reply.thread);
+    expect(await orderCount(user.id)).toBe(0);
+  });
+
+  it.each(["Find Peanut Dosa", "Find Kadai Paneer under ₹100", "Find my keys"])(
+    "lists nothing for %s", async (message) => {
+      const user = await guest();
+      const reply = await send(user.token, message);
+      expect(reply.text).toContain("no eligible dish");
+      expect((await viewCart(user.id, {})).items).toEqual([]);
+    });
+
+  it("adds the numbered option, previews it and places no order", async () => {
+    const user = await guest();
+    const browse = await send(user.token, "Show vegetarian options");
+    const id = browse.text.match(/^2\. .*\((D\d{4})\)/m)?.[1];
+    expect(id).toBeDefined();
+    const reply = await send(user.token, "Add option 2", browse.thread);
+    expect(reply.text).toContain("Cart preview");
+    expect((await viewCart(user.id, {})).items).toMatchObject([{ dish_id: id, quantity: 1 }]);
+    expect(await orderCount(user.id)).toBe(0);
+  });
+});
+it("leaves qualified find requests to the model without a cart write", async () => {
+  const user = await guest();
+  vi.mocked(streamGenieAnswer).mockClear();
+  await send(user.token, "Find Kadai Paneer from Combo House");
+  expect(streamGenieAnswer).toHaveBeenCalled();
+  expect((await viewCart(user.id, {})).items).toEqual([]);
+});
