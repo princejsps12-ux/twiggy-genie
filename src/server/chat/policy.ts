@@ -4,7 +4,7 @@ import type { cartOutput } from "@/server/commerce/contracts";
 import { CommerceError, reconfirmAtPaise } from "@/server/commerce/rules";
 import { formatPaise } from "@/lib/money";
 import { describeChoices, normalized, searchableChoices, searchPreferences, type DishChoice, type DishSelection } from "./options";
-import * as commerce from "@/server/commerce/service";
+import * as commerce from "./mcp-commerce";
 
 export type ChatCart = z.infer<typeof cartOutput>;
 export type ToolActivity = { tool: string; detail: string };
@@ -143,7 +143,7 @@ async function swap(turn: ChatTurn, target: string) {
     return;
   }
   const replacement = candidates[0];
-  const updated = await commerce.swapCartItem(turn.userId, item.dish_id, replacement.dish_id);
+  const updated = await commerce.swapCartItem(turn.userId, item.dish_id, replacement.dish_id, item.quantity);
   turn.setSelection(null);
   turn.activity({ tool: "add_to_cart", detail: `Removed ${item.name} and added ${replacement.name} (spice ${replacement.spice_level}/5)` });
   turn.cart(updated);
@@ -238,7 +238,7 @@ async function handleDishSearch(turn: ChatTurn, message: string) {
   if (!query) return false;
   const { filters, maxPrice, totalSpecified } = searchPreferences(message);
   // A dish name such as "Chicken Biryani" must not also narrow the search by cuisine.
-  const search = await commerce.searchRestaurants(turn.userId, { ...filters, cuisine: undefined, query });
+  const search = await commerce.searchRestaurants(turn.userId, { ...filters, cuisine: undefined, query: query.slice(0, 100) });
   const choices = searchableChoices(search)
     .filter((choice) => normalized(choice.name).includes(normalized(query))).slice(0, 5);
   turn.activity({ tool: "search_restaurants", detail: `${choices.length} eligible choices` });

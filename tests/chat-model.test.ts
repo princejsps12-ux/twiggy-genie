@@ -5,7 +5,10 @@ import { streamGenieAnswer } from "@/server/chat/model";
 const modelBehavior = vi.hoisted(() => ({ cutoff: false, missingPreview: false, attempts: [] as string[], options: [] as { maxRetries?: number; abortSignal?: AbortSignal }[] }));
 
 vi.mock("@ai-sdk/google", () => ({ createGoogleGenerativeAI: () => (model: string) => model }));
-vi.mock("@/server/commerce/service", () => ({ searchRestaurants: vi.fn() }));
+vi.mock("@/server/commerce/service", () => ({
+  searchRestaurants: vi.fn(), getMenu: vi.fn(), addToCart: vi.fn(), viewCart: vi.fn(), previewOrder: vi.fn(),
+  placeOrder: vi.fn(), trackOrder: vi.fn(), cancelOrder: vi.fn(), swapCartItem: vi.fn(), chatCatalog: vi.fn(), recentOrderIds: vi.fn(),
+}));
 vi.mock("ai", () => ({
   tool: (definition: unknown) => definition,
   isStepCount: (count: number) => count,

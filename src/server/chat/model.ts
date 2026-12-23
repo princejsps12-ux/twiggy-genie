@@ -3,7 +3,7 @@ import { isStepCount, streamText, tool } from "ai";
 import type { z } from "zod";
 import type { readProfile } from "@/server/accounts";
 import * as contracts from "@/server/commerce/contracts";
-import * as commerce from "@/server/commerce/service";
+import * as commerce from "./mcp-commerce";
 import { safeModelError } from "@/server/gemini";
 import { rupeesFromPaise } from "@/lib/money";
 import { describeChoices, searchableChoices, searchPreferences, type DishChoice } from "./options";

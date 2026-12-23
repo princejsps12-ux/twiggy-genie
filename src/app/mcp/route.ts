@@ -7,7 +7,7 @@ import { json, safeRoute, sameOrigin } from "@/server/http";
 
 export const runtime = "nodejs";
 
-const handler = createMcpHandler(registerCommerceTools, {
+const handler = createMcpHandler((server) => registerCommerceTools(server), {
   serverInfo: { name: "twiggy-genie", version: "0.1.0" },
   maxSubscriptions: 0,
   telemetry: false,

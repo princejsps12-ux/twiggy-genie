@@ -8,9 +8,10 @@ flowchart LR
   Inspector["MCP client"] -->|Bearer token| MCP["/mcp · Streamable HTTP"]
   Client["REST client"] -->|Cookie or bearer token| REST["Commerce REST routes"]
   Chat --> Policy["Conversation policy"]
-  Policy --> Commerce["Shared commerce service"]
+  Policy --> Tools["The same eight MCP tools · in-memory transport"]
+  Tools --> Commerce["Shared commerce service"]
   Policy --> Model["Gemini · read-only tools"]
-  Model --> Commerce
+  Model --> Tools
   MCP --> Commerce
   REST --> Commerce
   Commerce --> DB[("Neon Postgres")]
@@ -34,7 +35,9 @@ flowchart LR
 
 A browser session or a bearer token resolves to an owner on the server. The eval route creates a fresh user with the supplied profile and issues a seven-day bearer. Passwords use salted scrypt. The database stores digests of sessions and MCP tokens. Commerce checks ownership at read and write boundaries, with supporting uniqueness and foreign-key constraints.
 
-The same Zod schemas and service back the eight MCP tools and commerce REST routes. Genie calls those service functions in process. The browser gets newline-delimited events for text, tool calls, and cart updates. A thread lease prevents two overlapping turns from using the same pending approval.
+The same Zod schemas and service back the eight MCP tools and commerce REST routes. Genie reaches carts and orders through those same tool registrations. For each call it runs an MCP `initialize` and `tools/call` exchange over an in-memory transport inside the server, so it uses the same schemas and error codes as `/mcp` without a network request or a bearer token. The server sets the signed-in user on each exchange. The model is given only the four read tools. The yes and over-₹2,000 checks stay in the conversation policy and the service.
+
+There are three server-side differences from an external client. Genie adds a cart version precondition when it replaces its own earlier pick. It performs a milder swap as one transaction behind `add_to_cart`. It reads the city catalog and recent order IDs directly, because no tool exposes them. External tool names and schemas are the same as before. The browser gets newline-delimited events for text, tool calls, and cart updates. A thread lease prevents two overlapping turns from using the same pending approval.
 
 Genie handles recognized writes through code. An ambiguous named dish produces a clarification and a numbered list. A separate policy binds the user's affirmative reply to the preview in that thread. Above ₹2,000 it waits for a second affirmative reply. External assistants use the requires_reconfirmation response and the reconfirm_high_total argument. The service enforces that argument. The external client controls the user-visible conversation.
 

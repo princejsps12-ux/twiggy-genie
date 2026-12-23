@@ -4,7 +4,8 @@ import * as contracts from "./contracts";
 import { CommerceError } from "./rules";
 import * as service from "./service";
 
-export function registerCommerceTools(server: McpServer) {
+// addToCart can be replaced only by server code, to add a precondition for Genie. /mcp uses the default.
+export function registerCommerceTools(server: McpServer, addToCart: typeof service.addToCart = service.addToCart) {
   function tool<Input extends z.ZodObject, Output extends z.ZodObject>(
     name: string,
     description: string,
@@ -32,7 +33,7 @@ export function registerCommerceTools(server: McpServer) {
 
   tool("search_restaurants", "Find restaurants in the user's city with eligible dishes and estimated delivery times.", contracts.searchInput, contracts.searchOutput, service.searchRestaurants, true);
   tool("get_menu", "Get a restaurant menu filtered by the authenticated user's diet and allergens.", contracts.menuInput, contracts.menuOutput, service.getMenu, true);
-  tool("add_to_cart", "Set a dish quantity in the user's cart. Quantity zero removes the dish.", contracts.addInput, contracts.cartOutput, service.addToCart, false);
+  tool("add_to_cart", "Set a dish quantity in the user's cart. Quantity zero removes the dish.", contracts.addInput, contracts.cartOutput, addToCart, false);
   tool("view_cart", "View the authenticated user's active cart.", contracts.cartInput, contracts.cartOutput, service.viewCart, true);
   tool("preview_order", "Get a single-use confirmation ID and an order quote. Show the user the quote before placement.", contracts.previewInput, contracts.previewOutput, service.previewOrder, false);
   tool("place_order", "Place a previously previewed order after user confirmation. Orders above ₹2,000 require reconfirm_high_total: true.", contracts.placeInput, contracts.orderOutput, service.placeOrder, false);

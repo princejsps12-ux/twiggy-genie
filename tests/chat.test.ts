@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -10,6 +11,7 @@ import { mintEvalToken } from "@/server/accounts";
 import { cityCenters } from "@/server/catalog";
 import type { ChatEvent } from "@/server/chat/events";
 import { streamGenieAnswer } from "@/server/chat/model";
+import * as mcp from "@/server/chat/mcp-commerce";
 import { digestToken } from "@/server/credentials";
 import { addToCart, viewCart } from "@/server/commerce/service";
 
@@ -326,4 +328,30 @@ describe("dishes missing from the city catalog", () => {
       await send(user.token, message);
       expect(streamGenieAnswer).toHaveBeenCalled();
     });
+});
+
+describe("Genie orders through the MCP tools", () => {
+  it("sends tools/call for the cart, the preview and the placement", async () => {
+    const user = await guest();
+    const send_ = vi.spyOn(InMemoryTransport.prototype, "send");
+    const preview = await send(user.token, "add Plain Dosa from Kitchen One");
+    await send(user.token, "yes", preview.thread);
+    const called = send_.mock.calls.map(([message]) => message)
+      .flatMap((message) => "method" in message && message.method === "tools/call" ? [message.params?.name] : []);
+    send_.mockRestore();
+    expect(called).toEqual(expect.arrayContaining(["view_cart", "add_to_cart", "preview_order", "place_order"]));
+    expect(called.filter((name) => name === "place_order")).toHaveLength(1);
+    expect(await orderCount(user.id)).toBe(1);
+  });
+
+  it("keeps the service's checks and error codes across the MCP call", async () => {
+    const user = await guest();
+    await expect(mcp.addToCart(user.id, { dish_id: "D0005", quantity: 1 })).rejects.toMatchObject({ code: "ALLERGEN" });
+    await expect(mcp.addToCart(user.id, { dish_id: "D0004", quantity: 101 })).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await mcp.addToCart(user.id, { dish_id: "D0004", quantity: 1 });
+    const quote = await mcp.previewOrder(user.id, {});
+    await expect(mcp.placeOrder(user.id, { confirmation_id: quote.confirmation_id }))
+      .rejects.toMatchObject({ code: "RECONFIRMATION_REQUIRED" });
+    expect(await orderCount(user.id)).toBe(0);
+  });
 });
