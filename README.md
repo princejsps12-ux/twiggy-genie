@@ -27,7 +27,13 @@ Open [http://localhost:3000](http://localhost:3000) to sign up, sign in, edit yo
 
 ## Test sign-in and feature status
 
-No ready-made test login is provided. Reviewers create their own account as described here.
+A shared demo login is provided for reviewers on [twiggy-genie-mu.vercel.app](https://twiggy-genie-mu.vercel.app). It is a throwaway account with made-up details, and it is public on purpose.
+
+| Email | Password | Profile |
+| --- | --- | --- |
+| `demo.reviewer@twiggygenie.example` | `ByCBG7CfAbjq99V` | Bengaluru, vegetarian, no allergens, ₹500 budget |
+
+Anyone using it shares one cart, chat history and order list. For a clean state, create your own account as described here.
 
 Create an isolated browser test account with a fresh test email and password through **Create account** on the home page. Choose a city, diet, allergens, and test delivery address, then select **Open Genie chat**. The same credentials work on **Sign in** after logging out. The application uses self-service signup for browser test accounts. For automated MCP testing, mint a fresh token using the documented request below.
 
