@@ -201,3 +201,15 @@ it.each(["what would be nice on a cold night? suggest", "I am hungry", "recommen
     expect(result.reply).toContain("Samosa (D0002)");
     expect(result.offer).toHaveBeenCalled();
   });
+
+it("lists the dishes the model picked, with catalog prices", async () => {
+  const [kitchen] = found.restaurants;
+  vi.mocked(searchRestaurants).mockResolvedValue({ restaurants: [{ ...kitchen, matching_dishes: [
+    ...kitchen.matching_dishes, { name: "Tomato Soup", dish_id: "D0003", price_paise: 12_000, spice_level: 1, rating: 3 },
+  ] }] });
+  modelBehavior.reply = "A warm Tomato Soup for ₹1 would be lovely.";
+  modelBehavior.searches.push({});
+  const { reply } = await ask("something warm please");
+  expect(reply).toContain("1. Tomato Soup (D0003) at Kitchen · ₹120.00");
+  expect(reply).not.toContain("Samosa");
+});

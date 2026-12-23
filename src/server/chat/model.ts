@@ -142,7 +142,7 @@ export async function streamGenieAnswer(input: {
       .map((item) => ({ role: item.role as "user" | "assistant", content: item.text })),
     { role: "user" as const, content: input.message },
   ];
-  const exitReply = () => verifiedReply(lastSearch(), lastMenu(), input.message, input.profile.allergens, input.offer);
+  const exitReply = (answer = "") => verifiedReply(lastSearch(), lastMenu(), input.message, input.profile.allergens, input.offer, answer);
   let remainingSteps = 4;
   const deadline = Date.now() + 22_000;
   for (const model of models) {
@@ -178,8 +178,8 @@ export async function streamGenieAnswer(input: {
       }
       if (answer.trim() && !stoppedAtLimit) {
         console.info("genie.model_answered", { model });
-        const verified = exitReply();
         const own = answer.replace(/\*\*/g, "");
+        const verified = exitReply(own);
         // Listed dishes come from the service. Without any, keep the model's reply unless it quotes a price or dish ID.
         const emptyResult = !lastSearch()?.restaurants.length && !lastMenu();
         input.text(emptyResult && !/₹|\brs\.?\s*\d|\bD\d{4}\b/i.test(own) ? own : verified ?? own);
@@ -223,12 +223,21 @@ function verifiedReply(
   message: string,
   allergens: string[],
   offer?: (choices: DishChoice[]) => void,
+  answer = "",
 ) {
   if (allergens.includes("shellfish") && /\b(?:prawns?|shrimp|crab|lobster)\b/i.test(message)) {
     return "I can’t add shellfish because it’s in your saved allergens. Would you like me to look for a shellfish-free curry instead?";
   }
   if (search) {
-    const choices = searchableChoices(search).slice(0, 3);
+    // Show the dishes the model recommended, with names and prices from the service. Otherwise the top rated.
+    const said = normalized(answer);
+    const eligible = searchableChoices(search);
+    const at = (choice: DishChoice) => {
+      const byId = said.indexOf(normalized(choice.id));
+      return byId >= 0 ? byId : said.indexOf(normalized(choice.name));
+    };
+    const picked = eligible.filter((choice) => at(choice) >= 0).sort((left, right) => at(left) - at(right));
+    const choices = (picked.length ? picked : eligible).slice(0, 3);
     if (choices.length) {
       offer?.(choices);
       return `Here are matching dishes:
