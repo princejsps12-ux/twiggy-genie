@@ -6,10 +6,12 @@ import * as contracts from "@/server/commerce/contracts";
 import * as commerce from "./mcp-commerce";
 import { safeModelError } from "@/server/gemini";
 import { rupeesFromPaise } from "@/lib/money";
-import { describeChoices, searchableChoices, searchPreferences, type DishChoice } from "./options";
+import { describeChoices, normalized, searchableChoices, searchPreferences, type DishChoice } from "./options";
 import type { ToolActivity } from "./policy";
 import type { ModelUsage } from "./events";
 
+const lastResortModel = "gemini-3.5-flash-lite";
+const lastResortReserveMs = 8_000;
 const readTools = ["search_restaurants", "get_menu", "view_cart", "track_order"] as const;
 
 function catalogData<T extends { description: string; untrusted_content_detected: boolean }>(row: T) {
@@ -40,15 +42,27 @@ function toolsFor(userId: string, message: string, record: (activity: ToolActivi
         const generic = /\bsomething\b|\blight (?:jain )?(?:lunch|meal|dinner)\b/i.test(message);
         const price = Math.min(input.max_price ?? Infinity, filters.max_price ?? Infinity);
         const minutes = Math.min(input.max_eta_minutes ?? Infinity, filters.max_eta_minutes ?? Infinity);
-        const result = await commerce.searchRestaurants(userId, {
+        const search = {
           ...input, limit: input.limit ?? 6,
           query: generic ? undefined : input.query,
           max_price: Number.isFinite(price) ? price : undefined,
           max_eta_minutes: Number.isFinite(minutes) ? minutes : undefined,
           min_spice_level: filters.min_spice_level ?? input.min_spice_level,
           veg: filters.veg ?? input.veg,
-        });
-        lastSearch = result;
+        };
+        let result = await commerce.searchRestaurants(userId, search);
+        // A vague request can make the model guess a dish name or cuisine that matches nothing.
+        // Drop only those guesses. Price, time, veg, diet, allergens and budget still apply.
+        const namedByUser = search.query !== undefined && normalized(message).includes(normalized(search.query));
+        const guessed = !namedByUser && (search.query !== undefined || search.cuisine !== filters.cuisine
+          || search.price_band !== undefined || search.min_rating !== undefined || search.min_spice_level !== filters.min_spice_level);
+        if (!result.restaurants.length && guessed) {
+          result = await commerce.searchRestaurants(userId, {
+            ...search, query: undefined, cuisine: filters.cuisine, price_band: undefined,
+            min_rating: undefined, min_spice_level: filters.min_spice_level,
+          });
+        }
+        if (result.restaurants.length || !lastSearch) lastSearch = result;
         return { restaurants: result.restaurants.map(catalogData) };
       },
     }),
@@ -108,6 +122,8 @@ export async function streamGenieAnswer(input: {
   const configured = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
   const models = [...new Set([configured, "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"])]
     .filter((model) => /^gemini-[a-z0-9.-]+$/i.test(model) && !model.includes("-lite"));
+  // Full Flash first. Lite has its own quota and is only tried once the others have failed.
+  models.push(lastResortModel);
   const { tools, lastSearch, lastMenu } = toolsFor(input.userId, input.message, input.activity);
   const trusted = {
     city: input.profile.city, diet: input.profile.diet, allergens: input.profile.allergens,
@@ -130,17 +146,21 @@ export async function streamGenieAnswer(input: {
   let remainingSteps = 4;
   const deadline = Date.now() + 22_000;
   for (const model of models) {
-    if (remainingSteps <= 0 || deadline - Date.now() < 2_000) break;
+    const lastResort = model === lastResortModel;
+    // Slow 503s from full Flash must leave time for the last resort.
+    const timeLeft = deadline - Date.now() - (lastResort ? 0 : lastResortReserveMs);
+    if (timeLeft < 2_000) continue;
     let answer = "";
     let stoppedAtLimit = false;
     try {
-      const stepLimit = remainingSteps;
+      // An attempt needs at least one step to read and one to answer.
+      const stepLimit = Math.max(remainingSteps, 2);
       const result = streamText({
         model: google(model), system: instructions, messages, tools,
         activeTools: [...readTools], stopWhen: isStepCount(stepLimit), maxOutputTokens: 600,
         prepareStep: ({ stepNumber }) => stepNumber >= stepLimit - 1 ? { toolChoice: "none", activeTools: [] } : {},
         // The next model is the retry. SDK backoff would spend the turn deadline.
-        maxRetries: 0, abortSignal: AbortSignal.timeout(Math.min(16_000, deadline - Date.now())),
+        maxRetries: 0, abortSignal: AbortSignal.timeout(Math.min(10_000, timeLeft)),
         onError: ({ error }) => console.warn("genie.model_error", { model, ...safeModelError(error, apiKey) }),
       });
       for await (const event of result.stream) {
@@ -158,7 +178,11 @@ export async function streamGenieAnswer(input: {
       }
       if (answer.trim() && !stoppedAtLimit) {
         console.info("genie.model_answered", { model });
-        input.text(exitReply() ?? answer.replace(/\*\*/g, ""));
+        const verified = exitReply();
+        const own = answer.replace(/\*\*/g, "");
+        // Listed dishes come from the service. Without any, keep the model's reply unless it quotes a price or dish ID.
+        const emptyResult = !lastSearch()?.restaurants.length && !lastMenu();
+        input.text(emptyResult && !/₹|\brs\.?\s*\d|\bD\d{4}\b/i.test(own) ? own : verified ?? own);
         return model;
       }
       console.warn("genie.model_error", { model, status: null, message: stoppedAtLimit ? "Reply stopped at the output limit." : "No text returned." });
@@ -168,14 +192,30 @@ export async function streamGenieAnswer(input: {
     }
   }
   const reply = exitReply();
-  if (reply) {
+  // An empty search by a failed model is no answer to an open food question; the catalog fallback below is.
+  const deadEnd = reply?.startsWith("I found no eligible") && openFoodRequest.test(input.message);
+  if (reply && !deadEnd) {
     input.text(reply);
     console.info("genie.search_summary_used");
     return undefined;
   }
+  if (openFoodRequest.test(input.message)) {
+    const { filters } = searchPreferences(input.message);
+    const choices = searchableChoices(await commerce.searchRestaurants(input.userId, { ...filters, limit: 6 })).slice(0, 3);
+    if (choices.length) {
+      input.activity({ tool: "search_restaurants", detail: `${choices.length} eligible choices` });
+      input.offer?.(choices);
+      input.text(`The assistant model is busy, so here are top-rated dishes that fit your profile and budget:
+${describeChoices(choices)}
+Which dish would you like me to add?`);
+      return undefined;
+    }
+  }
   input.text(unavailableReply);
   return undefined;
 }
+
+const openFoodRequest = /\b(?:suggest|recommend|suit|craving|hungry|eat|eating|food|meal|snack|lunch|dinner|breakfast|something)\b/i;
 
 function verifiedReply(
   search: Awaited<ReturnType<typeof commerce.searchRestaurants>> | undefined,

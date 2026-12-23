@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { searchRestaurants } from "@/server/commerce/service";
 import { streamGenieAnswer } from "@/server/chat/model";
 
-const modelBehavior = vi.hoisted(() => ({ cutoff: false, missingPreview: false, attempts: [] as string[], options: [] as { maxRetries?: number; abortSignal?: AbortSignal }[] }));
+const modelBehavior = vi.hoisted(() => ({ allDown: false, onlyLite: false, searches: [] as object[], reply: "", cutoff: false, missingPreview: false, attempts: [] as string[], options: [] as { maxRetries?: number; abortSignal?: AbortSignal }[] }));
 
 vi.mock("@ai-sdk/google", () => ({ createGoogleGenerativeAI: () => (model: string) => model }));
 vi.mock("@/server/commerce/service", () => ({
@@ -15,6 +15,16 @@ vi.mock("ai", () => ({
   streamText: ({ model, tools, ...options }: { maxRetries?: number; abortSignal?: AbortSignal; model: string; tools: { search_restaurants: { execute: (input: object) => Promise<unknown> } } }) => (modelBehavior.options.push(options), {
     stream: (async function* () {
       modelBehavior.attempts.push(model);
+      if (modelBehavior.allDown || (modelBehavior.onlyLite && !model.includes("lite"))) {
+        yield { type: "error", error: { statusCode: 429, message: "Quota exceeded" } };
+        return;
+      }
+      if (modelBehavior.reply) {
+        for (const search of modelBehavior.searches) await tools.search_restaurants.execute(search);
+        yield { type: "text-delta", text: modelBehavior.reply };
+        yield { type: "finish-step" };
+        return;
+      }
       if (modelBehavior.missingPreview && model === "gemini-3-flash-preview") {
         yield { type: "error", error: { statusCode: 404, message: "Preview unavailable" } };
         return;
@@ -34,6 +44,11 @@ vi.mock("ai", () => ({
 afterEach(() => {
   vi.unstubAllEnvs();
   modelBehavior.cutoff = false;
+  modelBehavior.allDown = false;
+  modelBehavior.onlyLite = false;
+  modelBehavior.searches.length = 0;
+  modelBehavior.reply = "";
+  vi.mocked(searchRestaurants).mockReset();
   modelBehavior.missingPreview = false;
   modelBehavior.attempts.length = 0;
   modelBehavior.options.length = 0;
@@ -119,3 +134,70 @@ it("tries the next full Flash when the configured preview returns 404", async ()
     expect(options.abortSignal).toBeInstanceOf(AbortSignal);
   }
 });
+
+const found = {
+  restaurants: [{
+    restaurant_id: "R001", name: "Kitchen", city: "Bengaluru", is_open: true, open_hours: "10:00-23:00",
+    cuisine: "Street Food", rating: 4.2, price_band: 1, description: "Snacks.", untrusted_content_detected: false,
+    matching_dishes: [{ name: "Samosa", dish_id: "D0002", price_paise: 9_000, spice_level: 2, rating: 4.5 }],
+    matching_dish_count: 1, min_price_paise: 9_000, eta_minutes: 25, max_prep_minutes: 15,
+    travel_minutes: 10, distance_km: 4, approximate_location: true,
+  }],
+};
+
+async function ask(message: string) {
+  vi.stubEnv("GEMINI_API_KEY", "test-only");
+  const text = vi.fn();
+  const offer = vi.fn();
+  const model = await streamGenieAnswer({
+    userId: "account", profile: {
+      userId: "account", city: "Bengaluru", diet: "veg", allergens: ["peanut"], defaultBudgetPaise: 50000,
+      address: null, lat: null, lng: null, area: "centre", version: 1,
+    },
+    message, history: [], text, offer, activity: vi.fn(),
+  });
+  return { model, offer, reply: text.mock.calls.map(([value]) => value).join("") };
+}
+
+it("drops the model's guessed dish name and cuisine when they match nothing, keeping price limits", async () => {
+  modelBehavior.reply = "Here you go.";
+  modelBehavior.searches.push({ query: "pakora", cuisine: "Chinese", max_price: 200 });
+  vi.mocked(searchRestaurants).mockResolvedValueOnce({ restaurants: [] }).mockResolvedValue(found);
+  const result = await ask("I am in the mood for comfort food");
+  expect(vi.mocked(searchRestaurants).mock.calls[1][1]).toMatchObject({ query: undefined, cuisine: undefined, max_price: 200 });
+  expect(result.reply).toContain("Samosa");
+});
+
+it("does not widen a dish the user named", async () => {
+  modelBehavior.reply = "I could not find sushi here. Would another dish work?";
+  modelBehavior.searches.push({ query: "sushi" });
+  vi.mocked(searchRestaurants).mockResolvedValue({ restaurants: [] });
+  const result = await ask("is there any sushi around?");
+  expect(searchRestaurants).toHaveBeenCalledOnce();
+  expect(result.reply).toBe("I could not find sushi here. Would another dish work?");
+});
+
+it("keeps earlier results when a later search is empty", async () => {
+  modelBehavior.reply = "Done.";
+  modelBehavior.searches.push({}, { query: "soup" });
+  vi.mocked(searchRestaurants).mockResolvedValueOnce(found).mockResolvedValue({ restaurants: [] });
+  expect((await ask("warm soup ideas please")).reply).toContain("Samosa");
+});
+
+it("uses the Lite model only after every full Flash model fails", async () => {
+  modelBehavior.onlyLite = true;
+  modelBehavior.reply = "Would you like a snack or a meal?";
+  const result = await ask("surprise my taste buds");
+  expect(result.model).toBe("gemini-3.5-flash-lite");
+  expect(modelBehavior.attempts.at(-1)).toBe("gemini-3.5-flash-lite");
+  expect(modelBehavior.attempts.length).toBeGreaterThan(1);
+});
+
+it.each(["what would be nice on a cold night? suggest", "I am hungry", "recommend a snack"])(
+  "offers eligible catalog dishes for %s when every model is down", async (message) => {
+    modelBehavior.allDown = true;
+    vi.mocked(searchRestaurants).mockResolvedValue(found);
+    const result = await ask(message);
+    expect(result.reply).toContain("Samosa (D0002)");
+    expect(result.offer).toHaveBeenCalled();
+  });
