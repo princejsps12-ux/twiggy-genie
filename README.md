@@ -136,6 +136,8 @@ Cases 5, 6, 15 and 20 still fail because the bundled dataset cannot satisfy them
 
 With Genie routed through the MCP tools, a local run of the same day again scored 21 of 25 with zero observed constraint violations, 1.20 average tool calls, 14.463 s mean and 45.325 s p95 latency. No model call succeeded in that run either, and total cost is unknown.
 
+**Latest result, deployed `c49a7d7`, 23 Dec.** The same 25-intent runner against the live site scored **21 of 25** (84%) with **zero observed constraint violations**, **1.32 average tool calls**, **1.664 s mean** and **4.503 s p95** end-to-end latency. Known priced model usage was $0.00115 across the 24 cases with complete usage; one case had incomplete usage, so total cost is unknown. Cases 5, 6, 15 and 20 failed for the dataset reasons above. The figures exclude hosting and database costs.
+
 ## Genie chat
 
 Sign in and choose **Open Genie chat** on your dining profile. The chat shows tool activity and the live cart. Conversations and pending approvals belong to the signed-in user. `POST /api/chat` also accepts an eval bearer with `{"message":"…","thread_id":"…"}`. Omit the thread ID on the first request and reuse the ID from its streamed `thread` event. `GET /api/chat?thread_id=…` returns the saved transcript for that user.
