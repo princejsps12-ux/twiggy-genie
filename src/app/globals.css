@@ -34,6 +34,8 @@ a { color: #6e2914; }
 .chat-tools, .cart-lines { list-style: none; padding: 0; margin: 10px 0; }
 .chat-tools li { margin-bottom: 4px; font-size: .89rem; }
 .chat-entry { margin-top: 16px; }
+.chat-entry > button { margin: 8px 8px 0 0; }
+.heading > h2 { margin-right: auto; }
 textarea { font: inherit; min-width: 0; width: 100%; border: 1px solid #a99a88; border-radius: 8px; padding: 8px 10px; }
 .cart-total { border-top: 1px solid #ded1c1; margin-bottom: 0; padding-top: 10px; }
 .cart-lines li { margin: 8px 0; }

@@ -42,7 +42,8 @@ Create an isolated browser test account with a fresh test email and password thr
 | Auth, profile, catalog, cart, checkout and status simulator | Implemented |
 | Remote MCP and Genie chat with tool traces and a live cart | Implemented |
 | Preference memory from past orders and pushed order updates | Future work |
-| Voice, group ordering, and time or weather suggestions | Future work |
+| Voice ordering in Genie chat (browser speech: mic fills the message box, optional spoken replies) | Implemented where the browser supports it |
+| Group ordering, and time or weather suggestions | Future work |
 | Hinglish | Affirmative replies such as `haan` are supported. Full Hinglish coverage has not been evaluated. |
 
 ## MCP Inspector
@@ -158,6 +159,8 @@ Genie uses the same eight MCP tools as external clients, over an in-memory trans
 
 A plainly named dish such as "chicken biryani for two" that appears on no menu in the user's city is reported as missing without a model call or a cart write.
 
+**Voice.** Genie chat uses the browser's own speech tools, with no Gemini quota or paid API. **Speak** puts what you say into the message box after anything already typed; you review it and press **Send** yourself, so a spoken "yes" goes through the same approval check as a typed one. **Speaker off/on** reads replies aloud and starts off. Each button is hidden when the browser lacks that feature. In Chrome, speech recognition is sent to the browser vendor's speech service and needs microphone permission.
+
 Catalog browsing, cart edits, checkout, prices, and tool traces are server-driven. They remain available during a Gemini outage. The Gemini diagnostics route is locked in production.
 
 ## AI usage log
@@ -177,4 +180,5 @@ Catalog browsing, cart edits, checkout, prices, and tool traces are server-drive
 - **Evaluation follow-up.** Claude Code traced the four failed cases to gaps in the dataset, added a direct reply for a named dish that is on no menu in the city, removed the SDK retry inside the model fallback chain, added regression tests, and reran the 25-intent evaluation locally.
 - **Genie over MCP.** At the user's request, Claude Code moved Genie's cart and order calls onto the registered MCP tools and added tests for it.
 - **Vague requests.** Claude Code read the production logs, found quota and availability errors from the full Flash models, and added a Lite last resort, a catalog fallback and search fixes with tests.
+- **Voice ordering.** At the user's request, Claude Code added browser speech input and spoken replies to Genie chat, with tests. The server and approval checks were not changed.
 - **Round 2 audit.** Codex added the eval runner, architecture documentation, usage accounting, and a numbered clarification fix that preserves quantity. The audit exercised Chrome and MCP Inspector on the existing deployment and scored both live and local builds using isolated test accounts.
