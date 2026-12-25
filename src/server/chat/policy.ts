@@ -3,6 +3,7 @@ import type { PendingCheckout } from "@/db/schema";
 import type { cartOutput } from "@/server/commerce/contracts";
 import { CommerceError, reconfirmAtPaise } from "@/server/commerce/rules";
 import { formatPaise } from "@/lib/money";
+import { englishFrom } from "./hinglish";
 import { describeChoices, normalized, searchableChoices, searchPreferences, type DishChoice, type DishSelection } from "./options";
 import * as commerce from "./mcp-commerce";
 
@@ -338,7 +339,7 @@ async function addRequestedDish(turn: ChatTurn, message: string) {
 }
 
 export async function runChatTurn(turn: ChatTurn) {
-  const message = turn.message.trim();
+  const message = englishFrom(turn.message);
   try {
     if (await handleConfirmation(turn, message)) return;
     const edit = message.match(quantityEdit);

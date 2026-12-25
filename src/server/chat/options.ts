@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { formatPaise } from "@/lib/money";
 import type { searchInput, searchOutput } from "@/server/commerce/contracts";
 import { cuisineNames } from "@/server/catalog";
+import { englishFrom } from "./hinglish";
 
 export type SearchFilters = z.infer<typeof searchInput>;
 type SearchResult = z.infer<typeof searchOutput>;
@@ -28,7 +29,8 @@ export function normalized(text: string) {
   return " " + text.toLowerCase().replace(/\bbiryanis\b/g, "biryani").replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
 }
 
-export function searchPreferences(message: string) {
+export function searchPreferences(original: string) {
+  const message = englishFrom(original);
   const budget = message.match(/\b(under|up to|within|max(?:imum)?(?: budget)?(?: of)?)\s*(?:₹|rs\.?\s*)?(\d{1,6})(?:\.(\d{1,2}))?\b(?![.\d]|\s*(?:minutes?\b|mins?\b|hours?\b))/i);
   const eta = message.match(/\b(?:within|in|under)\s+(\d{1,3})\s*(?:minutes?|mins?)\b/i);
   const maxPrice = budget ? Math.max(0, (Number(budget[2]) * 100 + Number((budget[3] ?? "").padEnd(2, "0")) - (budget[1].toLowerCase() === "under" ? 1 : 0)) / 100) : undefined;

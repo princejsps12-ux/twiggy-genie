@@ -44,7 +44,7 @@ Create an isolated browser test account with a fresh test email and password thr
 | Preference memory from past orders and pushed order updates | Future work |
 | Voice ordering in Genie chat (browser speech: mic fills the message box, optional spoken replies) | Implemented where the browser supports it |
 | Group ordering, and time or weather suggestions | Future work |
-| Hinglish | Affirmative replies such as `haan` are supported. Full Hinglish coverage has not been evaluated. |
+| Hinglish | Common ordering phrases work without the model: `mujhe kadai paneer chahiye`, `5 wala`, `do masala dosa order kar do`, `2 logon ke liye`, `300 ke andar`, `mera order kahan hai`. Open Hinglish requests go to the model. Tested with unit tests and a small manual set, not a full evaluation. |
 
 ## MCP Inspector
 
@@ -159,6 +159,10 @@ Genie uses the same eight MCP tools as external clients, over an in-memory trans
 
 A plainly named dish such as "chicken biryani for two" that appears on no menu in the user's city is reported as missing without a model call or a cart write.
 
+**Hinglish.** Before the chat rules run, common Hinglish ordering phrases are rewritten into the English forms they already handle, such as "do masala dosa order kar do" into "order 2 masala dosa". The rewrite never creates a confirmation: `haan` is matched by the unchanged confirmation check, and it still needs a preview first. Open requests such as "kuch halka sa batao" are left for the model, which is told the user may write in Hinglish.
+
+**Open requests.** For a mood, meal, time of day or weather, the model searches with filters only, over a wider pool of 12 restaurants, and is asked to pick dishes that suit the request rather than the highest rated. It may run one more search with a dish name, and can recommend from either search. The list shown still uses the service's names and prices, with each dish listed once. Gemini is asked for low thinking, because thinking counts against the output limit and the attempt time. If every model is unavailable, the reply says the model is busy and lists top-rated eligible dishes, which can be an odd fit for the request.
+
 **Voice.** Genie chat uses the browser's own speech tools, with no Gemini quota or paid API. **Speak** puts what you say into the message box after anything already typed; you review it and press **Send** yourself, so a spoken "yes" goes through the same approval check as a typed one. **Speaker off/on** reads replies aloud and starts off. Each button is hidden when the browser lacks that feature. In Chrome, speech recognition is sent to the browser vendor's speech service and needs microphone permission.
 
 Catalog browsing, cart edits, checkout, prices, and tool traces are server-driven. They remain available during a Gemini outage. The Gemini diagnostics route is locked in production.
@@ -180,5 +184,6 @@ Catalog browsing, cart edits, checkout, prices, and tool traces are server-drive
 - **Evaluation follow-up.** Claude Code traced the four failed cases to gaps in the dataset, added a direct reply for a named dish that is on no menu in the city, removed the SDK retry inside the model fallback chain, added regression tests, and reran the 25-intent evaluation locally.
 - **Genie over MCP.** At the user's request, Claude Code moved Genie's cart and order calls onto the registered MCP tools and added tests for it.
 - **Vague requests.** Claude Code read the production logs, found quota and availability errors from the full Flash models, and added a Lite last resort, a catalog fallback and search fixes with tests.
+- **Hinglish and open requests.** At the user's request, Claude Code added the Hinglish rewrite, widened and refined the model's picks for open requests, and lowered Gemini thinking, with tests. The approval, diet and allergen checks were not changed.
 - **Voice ordering.** At the user's request, Claude Code added browser speech input and spoken replies to Genie chat, with tests. The server and approval checks were not changed.
 - **Round 2 audit.** Codex added the eval runner, architecture documentation, usage accounting, and a numbered clarification fix that preserves quantity. The audit exercised Chrome and MCP Inspector on the existing deployment and scored both live and local builds using isolated test accounts.

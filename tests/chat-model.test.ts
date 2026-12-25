@@ -213,3 +213,38 @@ it("lists the dishes the model picked, with catalog prices", async () => {
   expect(reply).toContain("1. Tomato Soup (D0003) at Kitchen · ₹120.00");
   expect(reply).not.toContain("Samosa");
 });
+
+it("recommends across searches and widens the pool for an open request", async () => {
+  const [kitchen] = found.restaurants;
+  const stew = { ...kitchen, restaurant_id: "R009", name: "Stew House",
+    matching_dishes: [{ name: "Vegetable Stew", dish_id: "D0090", price_paise: 20_000, spice_level: 1, rating: 3.1 }] };
+  vi.mocked(searchRestaurants).mockResolvedValueOnce(found).mockResolvedValue({ restaurants: [stew] });
+  modelBehavior.searches.push({}, { query: "stew" });
+  modelBehavior.reply = "For a cold evening try Vegetable Stew (D0090), then Samosa (D0002).";
+  const { reply } = await ask("something for a cold evening");
+  const calls = vi.mocked(searchRestaurants).mock.calls;
+  expect(calls[0][1]).toMatchObject({ query: undefined, limit: 12 });
+  expect(calls[1][1]).toMatchObject({ query: "stew", limit: 6 });
+  expect(reply).toMatch(/1\. Vegetable Stew \(D0090\)[\s\S]*2\. Samosa \(D0002\)/);
+});
+
+it("asks Gemini for low thinking so the answer fits the output limit", async () => {
+  vi.mocked(searchRestaurants).mockResolvedValue(found);
+  modelBehavior.reply = "Samosa (D0002).";
+  await ask("I am hungry");
+  expect(modelBehavior.options[0]).toMatchObject({ providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } } });
+});
+
+it("lists each dish name once", async () => {
+  const [kitchen] = found.restaurants;
+  vi.mocked(searchRestaurants).mockResolvedValue({ restaurants: [{ ...kitchen, matching_dishes: [
+    { name: "Pav Bhaji", dish_id: "D0010", price_paise: 13_000, spice_level: 2, rating: 4.9 },
+    { name: "Pav Bhaji (Special)", dish_id: "D0011", price_paise: 14_000, spice_level: 2, rating: 4.8 },
+    ...kitchen.matching_dishes,
+  ] }] });
+  modelBehavior.searches.push({});
+  modelBehavior.reply = "Pav Bhaji (D0010), Pav Bhaji (Special) (D0011) or Samosa (D0002).";
+  const { reply } = await ask("snack ideas");
+  expect(reply).toMatch(/1\. Pav Bhaji \(D0010\)[\s\S]*2\. Samosa \(D0002\)/);
+  expect(reply).not.toContain("D0011");
+});

@@ -330,6 +330,36 @@ describe("dishes missing from the city catalog", () => {
     });
 });
 
+describe("Hinglish orders", () => {
+  it("lists, picks a numbered option and needs the same yes to place", async () => {
+    const user = await guest();
+    const list = await send(user.token, "mujhe paneer dosa chahiye");
+    expect(list.text).toMatch(/1\. Paneer Dosa[\s\S]*2\. Paneer Dosa/);
+    expect(list.tools).toEqual([]);
+    const picked = await send(user.token, "2 wala", list.thread);
+    expect(picked.tools).toEqual(["add_to_cart", "preview_order"]);
+    expect(await orderCount(user.id)).toBe(0);
+    const placed = await send(user.token, "haan", list.thread);
+    expect(placed.tools).toEqual(["place_order"]);
+    expect(await orderCount(user.id)).toBe(1);
+  });
+
+  it("reads a Hindi quantity and still waits for yes", async () => {
+    const user = await guest();
+    const reply = await send(user.token, "do plain dosa order kar do");
+    expect(reply.tools).toEqual(["add_to_cart", "preview_order"]);
+    expect(reply.text).toContain("2 × Plain Dosa");
+    expect(await orderCount(user.id)).toBe(0);
+  });
+
+  it("says a missing dish is not on any menu", async () => {
+    const user = await guest();
+    const reply = await send(user.token, "biryani mangwa do 2 logon ke liye");
+    expect(reply.text).toContain("couldn’t find biryani on any menu");
+    expect(vi.mocked(streamGenieAnswer)).not.toHaveBeenCalledWith(expect.objectContaining({ message: "biryani mangwa do 2 logon ke liye" }));
+  });
+});
+
 describe("Genie orders through the MCP tools", () => {
   it("sends tools/call for the cart, the preview and the placement", async () => {
     const user = await guest();
