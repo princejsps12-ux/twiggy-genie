@@ -143,7 +143,9 @@ Cases 5, 6, 15 and 20 still fail because the bundled dataset cannot satisfy them
 
 With Genie routed through the MCP tools, a local run of the same day again scored 21 of 25 with zero observed constraint violations, 1.20 average tool calls, 14.463 s mean and 45.325 s p95 latency. No model call succeeded in that run either, and total cost is unknown.
 
-**Latest result, deployed `c49a7d7`, 23 Dec.** The same 25-intent runner against the live site scored **21 of 25** (84%) with **zero observed constraint violations**, **1.32 average tool calls**, **1.664 s mean** and **4.503 s p95** end-to-end latency. Known priced model usage was $0.00115 across the 24 cases with complete usage; one case had incomplete usage, so total cost is unknown. Cases 5, 6, 15 and 20 failed for the dataset reasons above. The figures exclude hosting and database costs.
+**Latest result, deployed `a548693`, 25 Dec.** The same runner against the live site scored **21 of 25** (84%) with **zero observed constraint violations**, **1.2 average tool calls**, **1.462 s mean** and **3.655 s p95** end-to-end latency. Usage was complete for all 25 cases, so the estimated model cost for the run is **$0.00092**, excluding hosting and database costs. The same four cases failed for the dataset reasons above. Gemini quota did not block this run: most cases are answered by the chat rules without the model, so this suite does not measure how well open requests are answered.
+
+**Earlier result, deployed `c49a7d7`, 23 Dec.** The same 25-intent runner against the live site scored **21 of 25** (84%) with **zero observed constraint violations**, **1.32 average tool calls**, **1.664 s mean** and **4.503 s p95** end-to-end latency. Known priced model usage was $0.00115 across the 24 cases with complete usage; one case had incomplete usage, so total cost is unknown. Cases 5, 6, 15 and 20 failed for the dataset reasons above. The figures exclude hosting and database costs.
 
 ## Genie chat
 
